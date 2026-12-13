@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RB19 — 外部大賽道模擬 (Track View)</title>
+  <style>
+    :root {
+      --bg: #09090b;
+      --panel: rgba(16, 16, 20, 0.82);
+      --hairline: rgba(255, 255, 255, 0.09);
+      --text: #fafafa;
+      --text-2: #a1a1aa;
+      --accent: #e11d48;
+      --green: #10b981;
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
+      --font-mono: ui-monospace, "SF Mono", Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: var(--bg); color: var(--text);
+      font-family: var(--font-sans);
+      display: flex; flex-direction: column;
+    }
+
+    .pitwall {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 10px 20px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--hairline);
+      backdrop-filter: blur(20px);
+      gap: 16px; z-index: 10;
+    }
+
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand-bar { width: 3px; height: 18px; border-radius: 2px; background: var(--accent); }
+    .brand-txt { font-size: 13px; font-weight: 700; letter-spacing: 0.14em; }
+    .brand-sub { font-size: 11px; color: var(--text-2); margin-left: 6px; }
+
+    .metrics { display: flex; align-items: center; gap: 22px; }
+    .m-item { display: flex; flex-direction: column; align-items: flex-end; min-width: 72px; }
+    .m-lbl { font-size: 10px; font-weight: 600; letter-spacing: 0.1em; color: var(--text-2); }
+    .m-val {
+      font-family: var(--font-mono); font-size: 18px; font-weight: 600;
+      font-variant-numeric: tabular-nums; line-height: 1.2;
+    }
+    .m-val small { font-size: 11px; color: var(--text-2); font-weight: 400; }
+
+    .actions { display: flex; align-items: center; gap: 8px; }
+    .status-pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 6px 12px; border-radius: 999px;
+      border: 1px solid var(--hairline);
+      font-family: var(--font-mono); font-size: 11px; color: var(--text-2);
+    }
+    .dot { width: 6px; height: 6px; border-radius: 50%; background: #52525b; }
+    .status-pill.online { color: var(--text); }
+    .status-pill.online .dot { background: var(--green); box-shadow: 0 0 8px rgba(16, 185, 129, 0.8); }
+
+    .btn {
+      padding: 7px 14px; border-radius: 999px;
+      border: 1px solid var(--hairline);
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--text); font-size: 12px; font-weight: 500;
+      cursor: pointer; text-decoration: none;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .btn:hover { background: rgba(255, 255, 255, 0.14); border-color: rgba(255, 255, 255, 0.22); }
+    .btn.on { background: rgba(255, 255, 255, 0.18); border-color: rgba(255, 255, 255, 0.35); }
+
+    .stage {
+      flex: 1; position: relative;
+      display: flex; align-items: center; justify-content: center;
+      padding: 14px; overflow: hidden;
+    }
+
+    #trackCanvas {
+      width: 100%; height: 100%;
+      border-radius: 18px;
+      border: 1px solid var(--hairline);
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+      background: #0b0c10;
+    }
+
+    .hint-bar {
+      position: absolute; bottom: 22px; left: 50%; transform: translateX(-50%);
+      padding: 6px 16px; border-radius: 999px;
+      background: var(--panel); border: 1px solid var(--hairline);
+      backdrop-filter: blur(16px);
+      font-size: 11px; color: var(--text-2); font-family: var(--font-mono);
+    }
+  </style>
+</head>
+<body>
+  <header class="pitwall">
+    <div class="brand">
+      <span class="brand-bar"></span>
+      <span class="brand-txt">RB19</span>
+      <span class="brand-sub">大賽道模擬器 (2400×1400 · 真實慣性滑行)</span>
+    </div>
+
+    <div class="metrics">
+      <div class="m-item">
+        <span class="m-lbl">SPEED</span>
+        <span class="m-val" id="mSpeed">0.0 <small>KM/H</small></span>
+      </div>
+      <div class="m-item">
+        <span class="m-lbl">POWER</span>
+        <span class="m-val" id="mPower">0.0 <small>W</small></span>
+      </div>
+      <div class="m-item">
+        <span class="m-lbl">BATTERY</span>
+        <span class="m-val" id="mBatt">7.8 <small>V</small></span>
+      </div>
+      <div class="m-item">
+        <span class="m-lbl">LAP TIME</span>
+        <span class="m-val" id="mLap">00:00.0</span>
+      </div>
+    </div>
+
+    <div class="actions">
+      <div class="status-pill" id="wsPill"><span class="dot"></span><span id="wsTxt">CONNECTING</span></div>
+      <button class="btn" id="btnCam" onclick="toggleCam()">鏡頭：全景</button>
+      <button class="btn" onclick="resetCar()">重置車位</button>
+      <a class="btn" href="/index.html" target="_blank">開啟遙控器</a>
+    </div>
+  </header>
+
+  <main class="stage">
+    <canvas id="trackCanvas"></canvas>
+    <div class="hint-bar">鬆油門＝慣性滑行進彎 · 按 BRAKE＝電子煞車 · 右上可切換跟車鏡頭</div>
+  </main>
+
+  <script>
+    const WORLD_W = 2400;
+    const WORLD_H = 1400;
+    const canvas = document.getElementById('trackCanvas');
+    const ctx = canvas.getContext('2d');
+
+    let followCam = false;
+    function toggleCam() {
+      followCam = !followCam;
+      const btn = document.getElementById('btnCam');
+      btn.classList.toggle('on', followCam);
+      btn.textContent = followCam ? '鏡頭：跟車' : '鏡頭：全景';
+    }
+
+    function resize() {
+      const r = canvas.getBoundingClientRect();
+      canvas.width = Math.round(r.width * devicePixelRatio);
+      canvas.height = Math.round(r.height * devicePixelRatio);
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    const car = {
+      x: 1200, y: 1120, a: 0,
+      tx: 1200, ty: 1120, ta: 0,
+      kmh: 0, th: 0, st: 0, brk: false, tail: 1, flr: 40,
+      volt: 7.8, pct: 82, amps: 0.25, w: 2.0
+    };
+
+    const skidMarks = [];
+    let lapStart = null;
+    let lastCrossTime = 0;
+    let prevX = 1200;
+
+    let ws = null;
+    function connectWS() {
+      const host = location.hostname || 'localhost';
+      ws = new WebSocket(`ws://${host}:81`);
+      ws.onopen = () => {
+        document.getElementById('wsPill').classList.add('online');
+        document.getElementById('wsTxt').textContent = 'LIVE SYNC';
+      };
+      ws.onclose = () => {
+        document.getElementById('wsPill').classList.remove('online');
+        document.getElementById('wsTxt').textContent = 'OFFLINE';
+        setTimeout(connectWS, 1500);
+      };
+      ws.onmessage = (e) => {
+        try {
+          const d = JSON.parse(e.data);
+          if (d.t !== 'sim') return;
+          car.tx = d.x; car.ty = d.y; car.ta = d.a;
+          car.kmh = d.kmh; car.th = d.th; car.st = d.st;
+          car.brk = d.brk; car.tail = d.tail; car.flr = d.flr;
+          car.volt = d.volt; car.pct = d.pct; car.amps = d.amps; car.w = d.w;
+
+          const now = performance.now();
+          if (prevX < 1200 && d.x >= 1200 && d.y > 920 && now - lastCrossTime > 4000) {
+            lapStart = now;
+            lastCrossTime = now;
+          }
+          prevX = d.x;
+
+          document.getElementById('mSpeed').innerHTML = `${d.kmh.toFixed(1)} <small>KM/H</small>`;
+          document.getElementById('mPower').innerHTML = `${d.w.toFixed(1)} <small>W</small>`;
+          document.getElementById('mBatt').innerHTML = `${d.volt.toFixed(1)} <small>V · ${d.pct}%</small>`;
+        } catch (_) {}
+      };
+    }
+    connectWS();
+
+    function resetCar() {
+      skidMarks.length = 0;
+      lapStart = null;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ cmd: 'reset' }));
+      }
+    }
+
+    // 2400 x 1400 大型 F1 測試賽道（與 index.html 3D POV 100% 同一條路）
+    const trackPath = new Path2D();
+    trackPath.moveTo(560, 1120);
+    trackPath.lineTo(1840, 1120);
+    trackPath.bezierCurveTo(2180, 1120, 2180, 280, 1840, 280);
+    trackPath.lineTo(1360, 280);
+    trackPath.bezierCurveTo(1200, 280, 1160, 520, 960, 520);
+    trackPath.bezierCurveTo(760, 520, 720, 280, 520, 280);
+    trackPath.bezierCurveTo(220, 280, 220, 1120, 560, 1120);
+    trackPath.closePath();
+
+    function drawCircuit() {
+      ctx.fillStyle = '#0b0c10';
+      ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+
+      // 場地安全外牆框線
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(60, 60, WORLD_W - 120, WORLD_H - 120);
+
+      // 點陣背景
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
+      for (let x = 100; x < WORLD_W; x += 80) {
+        for (let y = 100; y < WORLD_H; y += 80) {
+          ctx.fillRect(x, y, 2.5, 2.5);
+        }
+      }
+
+      // 外路緣紅白護欄
+      ctx.save();
+      ctx.strokeStyle = 'rgba(225, 29, 72, 0.42)';
+      ctx.lineWidth = 176;
+      ctx.lineJoin = 'round';
+      ctx.stroke(trackPath);
+
+      // 路緣白線
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.lineWidth = 164;
+      ctx.stroke(trackPath);
+
+      // 賽道柏油主體 (寬 160px)
+      ctx.strokeStyle = '#151822';
+      ctx.lineWidth = 158;
+      ctx.stroke(trackPath);
+
+      // 中心賽車參考線
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([20, 26]);
+      ctx.stroke(trackPath);
+      ctx.restore();
+
+      // 起終點方格線 (x=1200, y=1040..1200)
+      for (let r = 0; r < 16; r++) {
+        for (let c = 0; c < 2; c++) {
+          ctx.fillStyle = (r + c) % 2 === 0 ? 'rgba(255,255,255,0.72)' : 'rgba(15,15,20,0.92)';
+          ctx.fillRect(1190 + c * 10, 1040 + r * 10, 10, 10);
+        }
+      }
+
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.07)';
+      ctx.font = '700 32px ui-monospace, monospace';
+      ctx.fillText('RB19 GRAND PRIX TEST CIRCUIT', 900, 820);
+    }
+
+    function render(now) {
+      car.x += (car.tx - car.x) * 0.35;
+      car.y += (car.ty - car.y) * 0.35;
+      let da = car.ta - car.a;
+      while (da > Math.PI) da -= Math.PI * 2;
+      while (da < -Math.PI) da += Math.PI * 2;
+      car.a += da * 0.35;
+
+      if (lapStart !== null) {
+        const sec = (now - lapStart) / 1000;
+        const m = String(Math.floor(sec / 60)).padStart(2, '0');
+        const s = (sec % 60).toFixed(1).padStart(4, '0');
+        document.getElementById('mLap').textContent = `${m}:${s}`;
+      }
+
+      const cw = canvas.width;
+      const ch = canvas.height;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.fillStyle = '#09090b';
+      ctx.fillRect(0, 0, cw, ch);
+
+      // 攝影機變換 (全景自適應 或 1.8x 平滑跟車視角)
+      const fitScale = Math.min(cw / WORLD_W, ch / WORLD_H);
+      if (followCam) {
+        const zoom = fitScale * 1.9;
+        ctx.translate(cw / 2 - car.x * zoom, ch / 2 - car.y * zoom);
+        ctx.scale(zoom, zoom);
+      } else {
+        const ox = (cw - WORLD_W * fitScale) / 2;
+        const oy = (ch - WORLD_H * fitScale) / 2;
+        ctx.translate(ox, oy);
+        ctx.scale(fitScale, fitScale);
+      }
+
+      drawCircuit();
+
+      // 胎痕記錄
+      if ((car.brk && car.kmh > 3) || (car.kmh > 11 && Math.abs(car.st) > 35)) {
+        skidMarks.push({ x: car.x, y: car.y, a: car.a, life: 1.0 });
+        if (skidMarks.length > 220) skidMarks.shift();
+      }
+      for (let i = skidMarks.length - 1; i >= 0; i--) {
+        const m = skidMarks[i];
+        m.life -= 0.004;
+        if (m.life <= 0) { skidMarks.splice(i, 1); continue; }
+        ctx.save();
+        ctx.translate(m.x, m.y);
+        ctx.rotate(m.a + Math.PI / 2);
+        ctx.fillStyle = `rgba(255, 255, 255, ${0.16 * m.life})`;
+        ctx.fillRect(-15, 13, 5, 7);
+        ctx.fillRect(10, 13, 5, 7);
+        ctx.restore();
+      }
+
+      // 繪製 RB19 俯視賽車
+      ctx.save();
+      ctx.translate(car.x, car.y);
+      ctx.rotate(car.a + Math.PI / 2);
+
+      if (car.flr > 0) {
+        const al = car.flr / 100;
+        ctx.save();
+        ctx.shadowColor = '#38bdf8';
+        ctx.shadowBlur = 36 * al;
+        ctx.fillStyle = `rgba(56, 189, 248, ${0.34 * al})`;
+        ctx.beginPath();
+        ctx.roundRect(-18, -28, 36, 58, 10);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // 前翼
+      ctx.fillStyle = '#18181b';
+      ctx.fillRect(-21, -38, 42, 7);
+      ctx.fillStyle = '#e11d48';
+      ctx.fillRect(-21, -38, 4, 7);
+      ctx.fillRect(17, -38, 4, 7);
+
+      // 懸吊
+      ctx.strokeStyle = '#3f3f46';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-17, -21); ctx.lineTo(17, -21);
+      ctx.moveTo(-17, 17); ctx.lineTo(17, 17);
+      ctx.stroke();
+
+      // 前輪
+      const wAng = (car.st / 60) * 0.45;
+      [-18, 18].forEach(wx => {
+        ctx.save();
+        ctx.translate(wx, -21);
+        ctx.rotate(wAng);
+        ctx.fillStyle = '#09090b';
+        ctx.strokeStyle = '#e11d48';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.roundRect(-4.5, -8.5, 9, 17, 2.5);
+        ctx.fill(); ctx.stroke();
+        ctx.restore();
+      });
+
+      // 後輪
+      [-19, 19].forEach(wx => {
+        ctx.fillStyle = '#09090b';
+        ctx.strokeStyle = '#e11d48';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.roundRect(wx - 5, 8, 10, 18, 2.5);
+        ctx.fill(); ctx.stroke();
+      });
+
+      // 車身
+      ctx.fillStyle = '#141d38';
+      ctx.beginPath();
+      ctx.moveTo(0, -40);
+      ctx.lineTo(6.5, -16);
+      ctx.lineTo(15, -6);
+      ctx.lineTo(13, 21);
+      ctx.lineTo(6, 29);
+      ctx.lineTo(-6, 29);
+      ctx.lineTo(-13, 21);
+      ctx.lineTo(-15, -6);
+      ctx.lineTo(-6.5, -16);
+      ctx.closePath();
+      ctx.fill();
+
+      // 紅牛黃鼻尖 & 紅牛紅飾條
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.moveTo(0, -40); ctx.lineTo(4, -28); ctx.lineTo(-4, -28);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#e11d48';
+      ctx.fillRect(-2.8, -12, 5.6, 23);
+
+      // 駕駛艙 & Halo
+      ctx.fillStyle = '#09090b';
+      ctx.beginPath();
+      ctx.ellipse(0, -2, 4.5, 8.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#d4d4d8';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(0, -2, 5.4, Math.PI * 1.1, Math.PI * 1.9);
+      ctx.stroke();
+
+      // 尾翼
+      ctx.fillStyle = '#18181b';
+      ctx.fillRect(-16, 27, 32, 6.5);
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(-12, 29, 24, 2);
+
+      // 車尾雨燈
+      const brkGlow = car.brk || car.th < -5;
+      const blinkOn = Math.floor(now / 125) % 2 === 0;
+      if (brkGlow || car.tail === 1 || (car.tail === 2 && blinkOn)) {
+        ctx.save();
+        ctx.shadowColor = '#e11d48';
+        ctx.shadowBlur = brkGlow ? 28 : 14;
+        ctx.fillStyle = brkGlow ? '#ff2a55' : '#e11d48';
+        ctx.fillRect(-3.2, 32, 6.4, 4.5);
+        ctx.restore();
+      }
+
+      ctx.restore();
+      requestAnimationFrame(render);
+    }
+    requestAnimationFrame(render);
+  </script>
+</body>
+</html>

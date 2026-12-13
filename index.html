@@ -1,0 +1,1737 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>RB19 — RC Transmitter</title>
+  <style>
+    :root {
+      --bg: #0a0b0e;
+      --chassis: #12141a;
+      --bay: #0d0f14;
+      --surface: #181b24;
+      --hairline: rgba(255, 255, 255, 0.09);
+      --hairline-hi: rgba(255, 255, 255, 0.18);
+      --text: #fafafa;
+      --text-2: #8e95a5;
+      --text-3: #4b5263;
+      --accent: #e11d48;
+      --amber: #f59e0b;
+      --green: #10b981;
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", Roboto, sans-serif;
+      --font-mono: ui-monospace, "SF Mono", "Cascadia Code", Consolas, monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      touch-action: none;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* 主機身舞台（預留充裕 iPhone 底部安全區，完全避開 Home Bar） */
+    .stage {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      background:
+        radial-gradient(ellipse 90% 40% at 50% 0%, rgba(255, 255, 255, 0.03), transparent 70%),
+        var(--bg);
+      padding:
+        max(10px, env(safe-area-inset-top))
+        max(14px, env(safe-area-inset-right))
+        max(26px, calc(env(safe-area-inset-bottom) + 18px))
+        max(14px, env(safe-area-inset-left));
+      gap: 10px;
+      transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+      transform-origin: center center;
+    }
+
+    .stage.gyro-cw {
+      top: 50%; left: 50%; inset: auto;
+      width: 100dvh; height: 100vw;
+      transform: translate(-50%, -50%) rotate(90deg);
+    }
+
+    .stage.gyro-ccw {
+      top: 50%; left: 50%; inset: auto;
+      width: 100dvh; height: 100vw;
+      transform: translate(-50%, -50%) rotate(-90deg);
+    }
+
+    /* ========================================
+       1. 頂部遙測列
+       ======================================== */
+    .topbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      height: 34px;
+      padding: 0 2px;
+      flex-shrink: 0;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+
+    .brand-bar {
+      width: 3px; height: 14px;
+      border-radius: 2px;
+      background: var(--accent);
+    }
+
+    .brand-name {
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.16em;
+    }
+
+    .link-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--chassis);
+      border: 1px solid var(--hairline);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--text-2);
+    }
+    .dot {
+      width: 6px; height: 6px; border-radius: 50%;
+      background: var(--text-3);
+    }
+    .link-chip.online { color: var(--text); }
+    .link-chip.online .dot {
+      background: var(--green);
+      box-shadow: 0 0 8px rgba(16, 185, 129, 0.65);
+    }
+
+    .top-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .stat-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      height: 30px;
+      padding: 0 11px;
+      border-radius: 999px;
+      background: var(--chassis);
+      border: 1px solid var(--hairline);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-2);
+    }
+    .stat-pill strong { color: var(--text); font-weight: 600; }
+
+    .batt-meter {
+      width: 20px; height: 9px;
+      border-radius: 2px;
+      border: 1px solid rgba(255, 255, 255, 0.3);
+      padding: 1.5px;
+      position: relative;
+      display: flex;
+    }
+    .batt-meter::after {
+      content: "";
+      position: absolute;
+      right: -3px; top: 2px;
+      width: 1.5px; height: 4px;
+      background: rgba(255, 255, 255, 0.3);
+      border-radius: 0 1px 1px 0;
+    }
+    .batt-fill {
+      height: 100%; width: 82%;
+      border-radius: 1px;
+      background: var(--text);
+      transition: width 0.3s, background 0.3s;
+    }
+
+    .pad-tag {
+      display: none;
+      padding: 4px 9px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.12);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 600;
+    }
+    .pad-tag.on { display: inline-flex; }
+
+    /* ========================================
+       2. 主遙控器佈局 (大面積自由拖曳感應槽 ＋ 中上小 POV 螢幕)
+       ======================================== */
+    .transmitter {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 1fr minmax(250px, 310px) 1fr;
+      gap: 14px;
+      align-items: stretch;
+      max-width: 1120px;
+      width: 100%;
+      margin: 0 auto;
+    }
+
+    /* 左右操控感應區：整塊面板都是觸控熱區，不用對準小圓鈕！ */
+    .control-bay {
+      background: linear-gradient(180deg, #14161e 0%, #0e1016 100%);
+      border: 1px solid var(--hairline);
+      border-radius: 24px;
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      align-items: center;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 12px 32px rgba(0, 0, 0, 0.4);
+      position: relative;
+      cursor: grab;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .control-bay.touching {
+      border-color: var(--hairline-hi);
+      background: linear-gradient(180deg, #171a24 0%, #101219 100%);
+      cursor: grabbing;
+    }
+
+    .bay-header {
+      width: 100%;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.14em;
+      color: var(--text-2);
+      pointer-events: none;
+    }
+    .bay-header strong {
+      font-family: var(--font-mono);
+      font-size: 14px;
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    .bay-hint {
+      font-size: 10px;
+      color: var(--text-3);
+      letter-spacing: 0.04em;
+      pointer-events: none;
+      text-align: center;
+    }
+
+    /* 左槽：超大視覺轉向軌道（整塊左槽任意位置按下都能拖！） */
+    .steer-center {
+      flex: 1;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      pointer-events: none;
+    }
+
+    .steer-track {
+      position: relative;
+      width: 100%;
+      max-width: 300px;
+      height: 86px;
+      border-radius: 999px;
+      background: var(--bay);
+      border: 1px solid var(--hairline);
+      box-shadow: inset 0 4px 16px rgba(0, 0, 0, 0.75);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .steer-ticks {
+      position: absolute;
+      inset: 0 32px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .steer-ticks i { width: 1px; height: 10px; background: rgba(255, 255, 255, 0.14); }
+    .steer-ticks i.mid { height: 24px; background: rgba(255, 255, 255, 0.34); }
+
+    .steer-fill {
+      position: absolute;
+      top: 50%; height: 4px; border-radius: 2px;
+      background: var(--text);
+      transform: translateY(-50%);
+      width: 0; left: 50%;
+    }
+
+    .steer-knob {
+      position: absolute;
+      left: 50%;
+      width: 68px; height: 68px;
+      border-radius: 50%;
+      transform: translateX(-50%);
+      background: linear-gradient(180deg, #ffffff 0%, #e4e4e7 100%);
+      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.65);
+      display: flex; align-items: center; justify-content: center;
+      transition: transform 0.04s linear;
+    }
+    .steer-knob::after {
+      content: "";
+      width: 3.5px; height: 20px; border-radius: 2px;
+      background: #18181b;
+    }
+
+    /* 中央柱：精巧車載 POV ＋ 遙測 ＋ 高位置好按的功能鍵（遠離底部 Home Bar） */
+    .center-console {
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-start;
+      gap: 10px;
+      min-height: 0;
+    }
+
+    .pov-bezel {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 10;
+      max-height: 195px;
+      border-radius: 16px;
+      background: #050608;
+      border: 1px solid var(--hairline-hi);
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+
+    #camStream { width: 100%; height: 100%; object-fit: cover; display: none; }
+    #povCanvas { width: 100%; height: 100%; display: block; }
+
+    .pov-tag {
+      position: absolute;
+      top: 8px; left: 10px;
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: rgba(10, 11, 14, 0.72);
+      border: 1px solid var(--hairline);
+      font-family: var(--font-mono);
+      font-size: 9px;
+      letter-spacing: 0.08em;
+      color: var(--text-2);
+      pointer-events: none;
+    }
+
+    .pov-snap {
+      position: absolute;
+      top: 6px; right: 6px;
+      width: 34px; height: 34px;
+      border-radius: 9px;
+      background: rgba(10, 11, 14, 0.76);
+      border: 1px solid var(--hairline-hi);
+      color: var(--text);
+      display: inline-flex; align-items: center; justify-content: center;
+      cursor: pointer;
+    }
+    .pov-snap:active { transform: scale(0.92); }
+
+    .tele-card {
+      background: var(--chassis);
+      border: 1px solid var(--hairline);
+      border-radius: 16px;
+      padding: 10px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .tele-grid {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .t-col { display: flex; flex-direction: column; gap: 1px; }
+    .t-col.right { text-align: right; }
+    .t-lbl { font-size: 9px; font-weight: 600; letter-spacing: 0.12em; color: var(--text-2); }
+    .t-val {
+      font-family: var(--font-mono);
+      font-size: 19px; font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.1;
+    }
+    .t-val small { font-size: 10px; color: var(--text-2); font-weight: 400; }
+
+    .gear-box {
+      width: 34px; height: 34px;
+      border-radius: 9px;
+      background: var(--bay);
+      border: 1px solid var(--hairline-hi);
+      display: flex; align-items: center; justify-content: center;
+      font-family: var(--font-mono);
+      font-size: 16px; font-weight: 700;
+    }
+    .gear-box.braking { border-color: var(--accent); color: var(--accent); }
+
+    .power-rail {
+      width: 100%; height: 3px; border-radius: 2px;
+      background: rgba(255, 255, 255, 0.08);
+      overflow: hidden;
+    }
+    .power-bar {
+      height: 100%; width: 0%;
+      background: var(--text);
+      transition: width 0.05s linear, background 0.12s;
+    }
+
+    /* 功能按鍵列：放在畫面中上部（絕對不會撞到 iPhone 底部 Bar），且每顆 >= 44px 好按 */
+    .console-actions {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .btn-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .ctrl-pill {
+      height: 44px;
+      padding: 0 10px;
+      border-radius: 13px;
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      color: var(--text-2);
+      font-size: 12px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      text-decoration: none;
+      transition: background 0.15s, border-color 0.15s, color 0.15s, transform 0.1s;
+      white-space: nowrap;
+    }
+    .ctrl-pill:active { transform: scale(0.95); }
+    .ctrl-pill.on { background: #222634; border-color: var(--hairline-hi); color: var(--text); }
+    .ctrl-pill.on-red { background: rgba(225, 29, 72, 0.18); border-color: rgba(225, 29, 72, 0.55); color: #fda4af; }
+
+    /* 參數調整浮動卡 (往下展開，不擋上方 POV) */
+    .tune-sheet {
+      position: absolute;
+      top: calc(100% + 8px);
+      left: 0; right: 0;
+      padding: 16px;
+      border-radius: 16px;
+      background: rgba(18, 20, 27, 0.98);
+      border: 1px solid var(--hairline-hi);
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.85);
+      display: none;
+      flex-direction: column;
+      gap: 14px;
+      z-index: 40;
+    }
+    .tune-sheet.open { display: flex; }
+
+    .tune-row { display: flex; flex-direction: column; gap: 6px; }
+    .tune-head {
+      display: flex; justify-content: space-between;
+      font-size: 12px; color: var(--text-2);
+    }
+    .tune-head strong { font-family: var(--font-mono); color: var(--text); }
+
+    /* iOS 控制中心風格：44px 超厚全條觸控滑桿（隨便按哪裡都能直接拖，絕對不漏按！） */
+    .touch-fader {
+      position: relative;
+      width: 100%;
+      height: 44px;
+      border-radius: 12px;
+      background: var(--bay);
+      border: 1px solid var(--hairline-hi);
+      overflow: hidden;
+      cursor: ew-resize;
+    }
+    .touch-fader-fill {
+      position: absolute;
+      top: 0; left: 0; bottom: 0;
+      width: 40%;
+      background: rgba(250, 250, 250, 0.88);
+      pointer-events: none;
+      transition: width 0.03s linear;
+    }
+    .touch-fader-fill.amber {
+      background: linear-gradient(90deg, rgba(245, 158, 11, 0.7), #f59e0b);
+    }
+    .touch-fader-lbl {
+      position: relative;
+      z-index: 2;
+      height: 100%;
+      padding: 0 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      font-weight: 700;
+      mix-blend-mode: difference;
+      color: #ffffff;
+      pointer-events: none;
+    }
+    .touch-fader-lbl strong {
+      font-family: var(--font-mono);
+      font-size: 13px;
+    }
+
+    /* 右槽底部：獨立 D/R 排檔 ＋ 漸進煞車 */
+    .right-actions {
+      width: 100%;
+      display: grid;
+      grid-template-columns: 62px 1fr;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .gear-toggle {
+      height: 48px;
+      border-radius: 14px;
+      background: var(--surface);
+      border: 1px solid var(--hairline-hi);
+      color: var(--text);
+      font-family: var(--font-mono);
+      font-size: 16px;
+      font-weight: 800;
+      cursor: pointer;
+      transition: all 0.14s;
+    }
+    .gear-toggle:active { transform: scale(0.94); }
+    .gear-toggle.rev {
+      background: rgba(245, 158, 11, 0.22);
+      border-color: var(--amber);
+      color: var(--amber);
+      box-shadow: 0 0 14px rgba(245, 158, 11, 0.28);
+    }
+
+    .brake-btn {
+      width: 100%;
+      height: 48px;
+      border-radius: 14px;
+      background: rgba(225, 29, 72, 0.14);
+      border: 1px solid rgba(225, 29, 72, 0.45);
+      color: #fda4af;
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.18em;
+      cursor: pointer;
+      transition: all 0.1s;
+    }
+    .brake-btn.pressed, .brake-btn:active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+      box-shadow: 0 0 22px rgba(225, 29, 72, 0.55);
+      transform: scale(0.97);
+    }
+
+    /* 右槽：超大自由感應油門區（整塊右槽任意位置按下上下拖就是油門！） */
+    .pedal-stage {
+      flex: 1;
+      width: 100%;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+    }
+
+    .throttle-gate {
+      position: relative;
+      height: 100%;
+      max-height: 290px;
+      min-height: 165px;
+      display: flex;
+      align-items: center;
+    }
+
+    .lock-notch {
+      position: absolute;
+      right: calc(100% + 12px);
+      bottom: 40px;
+      transform: translateY(50%) translateX(6px);
+      width: 44px; height: 44px;
+      border-radius: 50%;
+      background: var(--surface);
+      border: 1px dashed var(--hairline-hi);
+      color: var(--text-2);
+      display: flex; align-items: center; justify-content: center;
+      opacity: 0;
+      transition: opacity 0.14s, transform 0.14s, background 0.14s, border-color 0.14s, color 0.14s;
+    }
+    .lock-notch.visible { opacity: 1; transform: translateY(50%) translateX(0); }
+    .lock-notch.armed {
+      background: rgba(245, 158, 11, 0.24);
+      border: 1.5px solid var(--amber);
+      color: var(--amber);
+      transform: translateY(50%) scale(1.12);
+    }
+
+    .throttle-track {
+      position: relative;
+      width: 86px;
+      height: 100%;
+      border-radius: 999px;
+      background: var(--bay);
+      border: 1px solid var(--hairline);
+      box-shadow: inset 0 4px 16px rgba(0, 0, 0, 0.75);
+      display: flex;
+      justify-content: center;
+      overflow: hidden;
+    }
+    .throttle-track.locked { border-color: rgba(245, 158, 11, 0.6); }
+    .throttle-track.rev-mode { border-color: rgba(245, 158, 11, 0.45); }
+
+    .throttle-ticks {
+      position: absolute;
+      inset: 22px 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .throttle-ticks i { width: 14px; height: 1px; background: rgba(255, 255, 255, 0.14); }
+    .throttle-ticks i.mid { width: 26px; background: rgba(255, 255, 255, 0.3); }
+
+    .limit-line {
+      position: absolute;
+      left: 14px; right: 14px; height: 1.5px;
+      background: var(--amber); opacity: 0.85;
+      transition: bottom 0.15s;
+    }
+
+    .throttle-fill {
+      position: absolute;
+      left: 50%; width: 4px; border-radius: 2px;
+      transform: translateX(-50%);
+      height: 0; bottom: 14px;
+    }
+
+    /* 全行程油門圓鈕：預設停在最底部 (0%)，往上推到頂 (100%) 行程加倍！ */
+    .throttle-knob {
+      position: absolute;
+      bottom: 8px;
+      width: 68px; height: 68px;
+      border-radius: 50%;
+      transform: translateY(0);
+      background: linear-gradient(180deg, #ffffff 0%, #e4e4e7 100%);
+      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.65);
+      display: flex; align-items: center; justify-content: center;
+      transition: transform 0.04s linear;
+    }
+    .throttle-knob::after {
+      content: "";
+      width: 20px; height: 3.5px; border-radius: 2px;
+      background: #18181b;
+    }
+    .throttle-knob.locked {
+      background: #fef3c7;
+      box-shadow: 0 0 0 2.5px var(--amber), 0 8px 20px rgba(245, 158, 11, 0.35);
+    }
+    .throttle-knob.locked::after { background: #b45309; }
+
+    /* ========================================
+       直式手機佈局：上方小POV＋高位置按鈕，下方超大左右觸控區
+       ======================================== */
+    @media (orientation: portrait) {
+      .stage:not(.gyro-cw):not(.gyro-ccw) .transmitter {
+        grid-template-columns: 1fr 1fr;
+        grid-template-rows: auto 1fr;
+        gap: 10px;
+      }
+      .stage:not(.gyro-cw):not(.gyro-ccw) .center-console {
+        grid-column: 1 / -1;
+        grid-row: 1;
+        display: grid;
+        grid-template-columns: 1.08fr 1fr;
+        gap: 8px;
+        align-items: stretch;
+      }
+      .stage:not(.gyro-cw):not(.gyro-ccw) .pov-bezel {
+        max-height: 126px;
+        aspect-ratio: auto;
+        height: 100%;
+      }
+      .stage:not(.gyro-cw):not(.gyro-ccw) .console-actions {
+        grid-column: 1 / -1;
+      }
+      .stage:not(.gyro-cw):not(.gyro-ccw) .control-bay {
+        padding: 12px;
+        border-radius: 20px;
+      }
+      .stage:not(.gyro-cw):not(.gyro-ccw) .steer-track { height: 74px; }
+      .stage:not(.gyro-cw):not(.gyro-ccw) .steer-knob { width: 58px; height: 58px; }
+      .stage:not(.gyro-cw):not(.gyro-ccw) .throttle-track { width: 76px; }
+      .stage:not(.gyro-cw):not(.gyro-ccw) .throttle-knob { width: 58px; height: 58px; }
+    }
+
+    /* 橫向矮螢幕手機 / 陀螺儀強制橫屏 */
+    @media (orientation: landscape) and (max-height: 480px) {
+      .stage { padding: 6px 14px max(20px, calc(env(safe-area-inset-bottom) + 12px)); gap: 6px; }
+      .topbar { height: 26px; }
+      .transmitter { grid-template-columns: 1fr 246px 1fr; gap: 10px; }
+      .control-bay { padding: 10px 14px; border-radius: 18px; }
+      .pov-bezel { max-height: 112px; border-radius: 12px; }
+      .tele-card { padding: 7px 10px; gap: 5px; border-radius: 12px; }
+      .t-val { font-size: 16px; }
+      .gear-box { width: 28px; height: 28px; font-size: 14px; }
+      .ctrl-pill { height: 38px; font-size: 11px; }
+      .brake-btn { height: 40px; font-size: 12px; }
+      .steer-track { height: 68px; }
+      .steer-knob { width: 54px; height: 54px; }
+      .throttle-gate { min-height: 130px; }
+      .throttle-track { width: 72px; }
+      .throttle-knob { width: 54px; height: 54px; }
+    }
+
+    .stage.gyro-cw, .stage.gyro-ccw { padding: 6px 14px 20px; gap: 6px; }
+    .stage.gyro-cw .topbar, .stage.gyro-ccw .topbar { height: 26px; }
+    .stage.gyro-cw .transmitter, .stage.gyro-ccw .transmitter { grid-template-columns: 1fr 246px 1fr; gap: 10px; }
+    .stage.gyro-cw .control-bay, .stage.gyro-ccw .control-bay { padding: 10px 14px; border-radius: 18px; }
+    .stage.gyro-cw .pov-bezel, .stage.gyro-ccw .pov-bezel { max-height: 112px; border-radius: 12px; }
+    .stage.gyro-cw .tele-card, .stage.gyro-ccw .tele-card { padding: 7px 10px; gap: 5px; border-radius: 12px; }
+    .stage.gyro-cw .t-val, .stage.gyro-ccw .t-val { font-size: 16px; }
+    .stage.gyro-cw .gear-box, .stage.gyro-ccw .gear-box { width: 28px; height: 28px; font-size: 14px; }
+    .stage.gyro-cw .ctrl-pill, .stage.gyro-ccw .ctrl-pill { height: 38px; font-size: 11px; }
+    .stage.gyro-cw .brake-btn, .stage.gyro-ccw .brake-btn { height: 40px; font-size: 12px; }
+    .stage.gyro-cw .steer-track, .stage.gyro-ccw .steer-track { height: 68px; }
+    .stage.gyro-cw .steer-knob, .stage.gyro-ccw .steer-knob { width: 54px; height: 54px; }
+    .stage.gyro-cw .throttle-gate, .stage.gyro-ccw .throttle-gate { min-height: 130px; }
+    .stage.gyro-cw .throttle-track, .stage.gyro-ccw .throttle-track { width: 72px; }
+    .stage.gyro-cw .throttle-knob, .stage.gyro-ccw .throttle-knob { width: 54px; height: 54px; }
+  </style>
+</head>
+<body>
+  <div class="stage" id="stage">
+    <!-- 1. 頂部遙測狀態列 -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-bar"></span>
+        <span class="brand-name">RB19</span>
+        <span class="link-chip" id="wsChip"><span class="dot"></span><span id="wsStatus">LOCAL</span></span>
+        <span class="pad-tag" id="gamepadStatus">PS5</span>
+      </div>
+
+      <div class="top-right">
+        <div class="stat-pill">
+          <div class="batt-meter"><div class="batt-fill" id="battFill"></div></div>
+          <strong id="battText">7.8V</strong>
+          <span id="battPct">82%</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- 2. 主遙控器機身 -->
+    <main class="transmitter">
+      <!-- 左槽：整塊面板都是左右轉向熱區 -->
+      <section class="control-bay" id="steerBay">
+        <div class="bay-header">
+          <span>STEERING</span>
+          <strong id="steerReadout">0°</strong>
+        </div>
+
+        <div class="steer-center">
+          <div class="steer-track" id="steerSlider">
+            <div class="steer-ticks"><i></i><i></i><i class="mid"></i><i></i><i></i></div>
+            <div class="steer-fill" id="steerFill"></div>
+            <div class="steer-knob" id="steerKnob"></div>
+          </div>
+        </div>
+
+        <div class="bay-hint">任意處左右滑動轉向</div>
+      </section>
+
+      <!-- 中央：精巧真實 3D 賽道車載 POV ＋ 遙測 ＋ 高位置好按按鈕 -->
+      <section class="center-console">
+        <div class="pov-bezel">
+          <img id="camStream" src="" alt="ESP32-CAM POV" />
+          <canvas id="povCanvas"></canvas>
+          <span class="pov-tag" id="povTag">POV // 3D SYNC</span>
+          <button class="pov-snap" onclick="takeSnapshot()" title="拍照">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+          </button>
+        </div>
+
+        <div class="tele-card">
+          <div class="tele-grid">
+            <div class="t-col">
+              <span class="t-lbl">SPEED</span>
+              <span class="t-val"><span id="hudSpeed">0.0</span> <small>KM/H</small></span>
+            </div>
+            <div class="gear-box" id="gearBadge">N</div>
+            <div class="t-col right">
+              <span class="t-lbl">POWER</span>
+              <span class="t-val"><span id="hudPower">2.0</span> <small>W</small></span>
+            </div>
+          </div>
+          <div class="power-rail"><div class="power-bar" id="rpmBar"></div></div>
+        </div>
+
+        <div class="console-actions">
+          <div class="btn-row">
+            <button class="ctrl-pill on-red" id="btnTail" onclick="cycleTailMode()">
+              <span id="tailVal">雨燈 恆亮</span>
+            </button>
+            <button class="ctrl-pill" id="btnTune" onclick="toggleTune()">調整參數</button>
+          </div>
+
+          <div class="tune-sheet" id="tuneSheet">
+            <div class="touch-fader" id="floorFader">
+              <div class="touch-fader-fill" id="floorFill" style="width:40%;"></div>
+              <div class="touch-fader-lbl"><span>地板燈亮度</span><strong id="floorVal">40%</strong></div>
+            </div>
+            <div class="touch-fader" id="limitFader">
+              <div class="touch-fader-fill amber" id="limitFill" style="width:64%;"></div>
+              <div class="touch-fader-lbl"><span>馬達出力上限</span><strong id="limitVal">75%</strong></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 右槽：100% 全行程油門（從底往上推，往左卡入定速）＋ D/R 排檔 ＋ 漸進煞車 -->
+      <section class="control-bay" id="throttleBay">
+        <div class="bay-header">
+          <span id="thLabel">DRIVE</span>
+          <strong id="throttleReadout">0%</strong>
+        </div>
+
+        <div class="pedal-stage">
+          <div class="throttle-gate">
+            <div class="lock-notch" id="lockNotch">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            </div>
+            <div class="throttle-track" id="throttleSlider">
+              <div class="throttle-ticks"><i></i><i></i><i class="mid"></i><i></i><i></i></div>
+              <div class="limit-line" id="limitMarker"></div>
+              <div class="throttle-fill" id="throttleFill"></div>
+              <div class="throttle-knob" id="throttleKnob"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="right-actions">
+          <button class="gear-toggle" id="btnGear" onclick="toggleGear(event)">D</button>
+          <button class="brake-btn" id="btnBrake">BRAKE</button>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    // ==========================================
+    // 1. 全車控制狀態與後端同步狀態
+    // ==========================================
+    const state = {
+      gear: 'D',         // 'D' 前進 | 'R' 倒檔
+      throttle: 0,       // -100 ~ 100 (依 D/R 自動帶正負號)
+      brake: 0,          // 0 ~ 100 線性漸進煞車力道
+      steer: 0,          // -60 ~ 60
+      tailMode: 1,       // 0: 關, 1: 恆亮, 2: F1 4Hz
+      floorBright: 40,   // 0 ~ 100
+      speedLimit: 75,    // 30 ~ 100
+      cruise: false,
+      cruiseThrottle: 40
+    };
+
+    // 與 track.html 完全一致的 2400x1400 大賽道即時座標
+    const carWorld = {
+      x: 1200, y: 1120, a: 0,
+      tx: 1200, ty: 1120, ta: 0,
+      speed: 0, kmh: 0, watts: 2.0,
+      connected: false
+    };
+
+    const stageEl = document.getElementById('stage');
+    const steerBay = document.getElementById('steerBay');
+    const steerWrap = document.getElementById('steerSlider');
+    const steerKnob = document.getElementById('steerKnob');
+    const thBay = document.getElementById('throttleBay');
+    const thWrap = document.getElementById('throttleSlider');
+    const thKnob = document.getElementById('throttleKnob');
+    const lockNotch = document.getElementById('lockNotch');
+    const brakeBtn = document.getElementById('btnBrake');
+    const gearBtn = document.getElementById('btnGear');
+
+    // ==========================================
+    // 1.5 震動回饋 (Android 震動 ＋ PS5 DualSense 雙 API 震動馬達)
+    // ==========================================
+    let lastHapticTime = 0;
+
+    function getActiveGamepad() {
+      if (!navigator.getGamepads) return null;
+      const pads = navigator.getGamepads();
+      for (let i = 0; i < pads.length; i++) {
+        if (pads[i] && pads[i].connected) return pads[i];
+      }
+      return null;
+    }
+
+    function triggerHaptic(pattern = 8, strong = 0.0, weak = 0.25, duration = 45) {
+      const now = performance.now();
+      if (now - lastHapticTime < 28) return;
+      lastHapticTime = now;
+
+      if (navigator.vibrate) {
+        try { navigator.vibrate(pattern); } catch (_) {}
+      }
+
+      const gp = getActiveGamepad();
+      if (gp) {
+        if (gp.vibrationActuator && gp.vibrationActuator.playEffect) {
+          gp.vibrationActuator.playEffect('dual-rumble', {
+            startDelay: 0, duration, weakMagnitude: weak, strongMagnitude: strong
+          }).catch(() => {});
+        } else if (gp.hapticActuators && gp.hapticActuators[0] && gp.hapticActuators[0].pulse) {
+          try { gp.hapticActuators[0].pulse(Math.max(strong, weak), duration); } catch (_) {}
+        }
+      }
+    }
+
+    // ==========================================
+    // 2. 陀螺儀自動橫屏 (0° / +90° / -90°)
+    // ==========================================
+    let gyroAngle = 0;
+    const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    let motionBound = false;
+
+    function setGyroAngle(deg) {
+      if (gyroAngle === deg) return;
+      gyroAngle = deg;
+      stageEl.classList.remove('gyro-cw', 'gyro-ccw');
+      if (deg === 90) stageEl.classList.add('gyro-cw');
+      if (deg === -90) stageEl.classList.add('gyro-ccw');
+      setTimeout(() => { resizePov(); syncKnobsFromState(); }, 60);
+      setTimeout(() => { resizePov(); syncKnobsFromState(); }, 340);
+    }
+
+    function handleDeviceMotion(e) {
+      if (window.innerWidth > window.innerHeight) {
+        if (gyroAngle !== 0) setGyroAngle(0);
+        return;
+      }
+      const g = e.accelerationIncludingGravity;
+      if (!g || g.x === null || g.y === null) return;
+      const sign = isIOS ? -1 : 1;
+      const gx = g.x * sign;
+      const gy = g.y * sign;
+
+      if (gx > 6.2 && Math.abs(gy) < 4.5) setGyroAngle(90);
+      else if (gx < -6.2 && Math.abs(gy) < 4.5) setGyroAngle(-90);
+      else if (Math.abs(gy) > 6.5 && Math.abs(gx) < 4.2) setGyroAngle(0);
+    }
+
+    function enableGyroAutoRotate() {
+      if (motionBound) return;
+      if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+        DeviceMotionEvent.requestPermission().then((res) => {
+          if (res === 'granted') {
+            motionBound = true;
+            window.addEventListener('devicemotion', handleDeviceMotion);
+          }
+        }).catch(() => {});
+      } else if ('ondevicemotion' in window) {
+        motionBound = true;
+        window.addEventListener('devicemotion', handleDeviceMotion);
+      }
+    }
+    if (!(typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function')) {
+      enableGyroAutoRotate();
+    } else {
+      window.addEventListener('pointerdown', enableGyroAutoRotate, { once: true });
+    }
+
+    // ==========================================
+    // 3. 視覺同步
+    // ==========================================
+    function updateVisuals() {
+      const isBrk = state.brake > 2;
+      const th = isBrk ? 0 : state.throttle;
+      const mag = Math.abs(th);
+      const st = state.steer;
+
+      document.getElementById('thLabel').textContent = state.gear === 'R' ? 'REVERSE' : 'DRIVE';
+      document.getElementById('throttleReadout').textContent = isBrk
+        ? `BRK ${state.brake}%`
+        : (state.cruise ? `LOCK ${mag}%` : `${state.gear === 'R' && mag > 0 ? '-' : ''}${mag}%`);
+      document.getElementById('steerReadout').textContent = st === 0 ? '0°' : (st < 0 ? `L ${Math.abs(st)}` : `R ${st}`);
+
+      gearBtn.textContent = state.gear;
+      gearBtn.classList.toggle('rev', state.gear === 'R');
+      thWrap.classList.toggle('locked', state.cruise);
+      thWrap.classList.toggle('rev-mode', state.gear === 'R');
+      thKnob.classList.toggle('locked', state.cruise);
+      brakeBtn.classList.toggle('pressed', isBrk);
+
+      const gear = document.getElementById('gearBadge');
+      if (isBrk) { gear.textContent = 'B'; gear.classList.add('braking'); }
+      else if (state.gear === 'R') { gear.textContent = 'R'; gear.classList.add('braking'); }
+      else if (mag > 4) { gear.textContent = Math.min(8, Math.max(1, Math.ceil(mag / 13))); gear.classList.remove('braking'); }
+      else { gear.textContent = 'D'; gear.classList.remove('braking'); }
+
+      const rpmBar = document.getElementById('rpmBar');
+      rpmBar.style.width = `${isBrk ? state.brake : mag}%`;
+      rpmBar.style.background = (isBrk || state.gear === 'R') ? 'var(--accent)' : '#fafafa';
+
+      const steerFill = document.getElementById('steerFill');
+      const steerPct = (Math.abs(st) / 60) * 44;
+      steerFill.style.width = `${steerPct}%`;
+      steerFill.style.left = st >= 0 ? '50%' : `${50 - steerPct}%`;
+
+      const thFill = document.getElementById('throttleFill');
+      thFill.style.height = `${(mag / 100) * 84}%`;
+      thFill.style.background = state.gear === 'R' ? 'var(--amber)' : '#fafafa';
+
+      document.getElementById('limitMarker').style.bottom = `${10 + (state.speedLimit / 100) * 80}%`;
+    }
+
+    function syncKnobsFromState() {
+      const sMax = Math.max(10, (steerWrap.clientWidth - steerKnob.offsetWidth) / 2 - 8);
+      steerKnob.style.transform = `translateX(calc(-50% + ${(state.steer / 60) * sMax}px))`;
+
+      const tMax = Math.max(20, thWrap.clientHeight - thKnob.offsetHeight - 16);
+      const ratio = Math.min(1, Math.abs(state.throttle) / 100);
+      thKnob.style.transform = `translateY(${-ratio * tMax}px)`;
+    }
+
+    // ==========================================
+    // 4. WebSocket 接口與 200ms 心跳
+    // ==========================================
+    let ws = null;
+    function sendControl() {
+      updateVisuals();
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({
+          throttle: state.brake > 2 ? 0 : state.throttle,
+          brake: state.brake,
+          steer: state.steer,
+          tailMode: state.tailMode,
+          floorBright: state.floorBright,
+          speedLimit: state.speedLimit
+        }));
+      }
+    }
+
+    function initConnection() {
+      if (location.protocol === 'file:') return;
+
+      const camImg = document.getElementById('camStream');
+      camImg.src = '/stream';
+      camImg.onload = () => {
+        camImg.style.display = 'block';
+        document.getElementById('povCanvas').style.display = 'none';
+        document.getElementById('povTag').textContent = 'POV // OV2640 LIVE';
+      };
+
+      const host = location.hostname || '192.168.4.1';
+      ws = new WebSocket(`ws://${host}:81`);
+      ws.onopen = () => {
+        carWorld.connected = true;
+        document.getElementById('wsChip').classList.add('online');
+        document.getElementById('wsStatus').textContent = 'LIVE';
+      };
+      ws.onclose = () => {
+        carWorld.connected = false;
+        document.getElementById('wsChip').classList.remove('online');
+        document.getElementById('wsStatus').textContent = 'WAIT';
+        setTimeout(initConnection, 1500);
+      };
+      ws.onmessage = (e) => {
+        try {
+          const d = JSON.parse(e.data);
+          if (d.volt !== undefined) {
+            document.getElementById('battText').textContent = `${d.volt}V`;
+            document.getElementById('battPct').textContent = `${d.pct}%`;
+            const fill = document.getElementById('battFill');
+            fill.style.width = `${d.pct}%`;
+            fill.style.background = d.pct > 35 ? '#fafafa' : (d.pct > 20 ? 'var(--amber)' : 'var(--accent)');
+          }
+          if (d.t === 'sim') {
+            carWorld.tx = d.x; carWorld.ty = d.y; carWorld.ta = d.a;
+            carWorld.kmh = d.kmh; carWorld.watts = d.w;
+            document.getElementById('hudSpeed').textContent = d.kmh.toFixed(1);
+            document.getElementById('hudPower').textContent = d.w.toFixed(1);
+          }
+        } catch (_) {}
+      };
+    }
+
+    setInterval(() => {
+      if (ws && ws.readyState === WebSocket.OPEN) sendControl();
+    }, 200);
+    initConnection();
+
+    // ==========================================
+    // 5. 車燈 / 巡航 / 設定 / 拍照 / 急煞
+    // ==========================================
+    const tailLabels = ['雨燈 關', '雨燈 恆亮', '雨燈 4Hz'];
+    function cycleTailMode() {
+      state.tailMode = (state.tailMode + 1) % 3;
+      document.getElementById('btnTail').classList.toggle('on-red', state.tailMode > 0);
+      document.getElementById('tailVal').textContent = tailLabels[state.tailMode];
+      triggerHaptic(10, 0, 0.25, 35);
+      sendControl();
+    }
+
+    function toggleCruise() {
+      if (!state.cruise && state.gear !== 'D') return;
+      state.cruise = !state.cruise;
+      if (state.cruise) {
+        state.cruiseThrottle = state.throttle > 10 ? state.throttle : 40;
+        state.throttle = state.cruiseThrottle;
+        triggerHaptic([12, 30, 18], 0.3, 0.6, 80);
+      } else {
+        state.throttle = 0;
+        triggerHaptic(10, 0.1, 0.3, 45);
+      }
+      syncKnobsFromState();
+      sendControl();
+    }
+
+    function disengageCruise() {
+      if (!state.cruise) return;
+      state.cruise = false;
+      triggerHaptic(10, 0.1, 0.25, 40);
+    }
+
+    function toggleTune() {
+      const open = document.getElementById('tuneSheet').classList.toggle('open');
+      document.getElementById('btnTune').classList.toggle('on', open);
+      triggerHaptic(8, 0, 0.2, 30);
+    }
+
+    function updateFloor(val) {
+      state.floorBright = Number(val);
+      document.getElementById('floorVal').textContent = `${val}%`;
+      document.getElementById('floorFill').style.width = `${val}%`;
+      sendControl();
+    }
+
+    function updateLimit(val) {
+      state.speedLimit = Number(val);
+      document.getElementById('limitVal').textContent = `${val}%`;
+      const pct = ((val - 30) / 70) * 100;
+      document.getElementById('limitFill').style.width = `${pct}%`;
+      if (state.throttle > state.speedLimit) state.throttle = state.speedLimit;
+      syncKnobsFromState();
+      sendControl();
+    }
+
+    // 綁定 44px 超好拖觸控條（iOS 控制中心手感，點擊或滑動整條都能調，也支援陀螺儀旋轉）
+    function bindTouchFader(elId, min, max, onChange) {
+      const el = document.getElementById(elId);
+      let activePid = null;
+      const calc = (e) => {
+        const rect = el.getBoundingClientRect();
+        let ratio;
+        if (gyroAngle === 90) ratio = (e.clientY - rect.top) / rect.height;
+        else if (gyroAngle === -90) ratio = (rect.bottom - e.clientY) / rect.height;
+        else ratio = (e.clientX - rect.left) / rect.width;
+        ratio = Math.max(0, Math.min(1, ratio));
+        onChange(Math.round(min + ratio * (max - min)));
+      };
+      el.addEventListener('pointerdown', (e) => {
+        e.stopPropagation();
+        activePid = e.pointerId;
+        el.setPointerCapture(e.pointerId);
+        calc(e);
+      });
+      el.addEventListener('pointermove', (e) => {
+        if (activePid !== e.pointerId) return;
+        e.stopPropagation();
+        calc(e);
+      });
+      const end = (e) => { if (activePid === e.pointerId) activePid = null; };
+      el.addEventListener('pointerup', end);
+      el.addEventListener('pointercancel', end);
+    }
+    bindTouchFader('floorFader', 0, 100, updateFloor);
+    bindTouchFader('limitFader', 30, 100, updateLimit);
+
+    function takeSnapshot() {
+      triggerHaptic(10, 0, 0.25, 35);
+      const cam = document.getElementById('camStream');
+      const pov = document.getElementById('povCanvas');
+      const out = document.createElement('canvas');
+      if (cam.style.display === 'block' && cam.naturalWidth > 0) {
+        out.width = cam.naturalWidth; out.height = cam.naturalHeight;
+        out.getContext('2d').drawImage(cam, 0, 0);
+      } else {
+        out.width = pov.width; out.height = pov.height;
+        out.getContext('2d').drawImage(pov, 0, 0);
+      }
+      const a = document.createElement('a');
+      a.download = `RB19_POV_${Date.now()}.jpg`;
+      a.href = out.toDataURL('image/jpeg', 0.92);
+      a.click();
+    }
+
+    // 獨立 D / R 排檔切換
+    function toggleGear(e) {
+      if (e) e.stopPropagation();
+      disengageCruise();
+      state.gear = state.gear === 'D' ? 'R' : 'D';
+      state.throttle = 0;
+      triggerHaptic([10, 22, 10], 0.25, 0.5, 60);
+      syncKnobsFromState();
+      sendControl();
+    }
+
+    // 漸進式煞車按鈕 (按住時煞車力道在 0.4 秒內平滑爬升，點放微調降速、長按穩穩煞停)
+    let brakeTimer = null;
+    let touchBrakeActive = false;
+    const startBrake = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      disengageCruise();
+      touchBrakeActive = true;
+      state.throttle = 0;
+      state.brake = 28;
+      triggerHaptic(18, 0.45, 0.35, 70);
+      syncKnobsFromState();
+      sendControl();
+      if (brakeTimer) clearInterval(brakeTimer);
+      brakeTimer = setInterval(() => {
+        if (!touchBrakeActive) return;
+        state.brake = Math.min(100, state.brake + 9);
+        sendControl();
+      }, 45);
+    };
+    const endBrake = (e) => {
+      if (e) e.stopPropagation();
+      touchBrakeActive = false;
+      if (brakeTimer) { clearInterval(brakeTimer); brakeTimer = null; }
+      state.brake = 0;
+      sendControl();
+    };
+    brakeBtn.addEventListener('pointerdown', startBrake);
+    brakeBtn.addEventListener('pointerup', endBrake);
+    brakeBtn.addEventListener('pointercancel', endBrake);
+    brakeBtn.addEventListener('pointerleave', () => { if (touchBrakeActive) endBrake(); });
+
+    // ==========================================
+    // 6. 全區塊「相對拖曳」超好操手感（整塊左槽/右槽任意處都能滑，不用找按鈕！）
+    // ==========================================
+    function getVisualXY(e) {
+      if (gyroAngle === 90) return { x: e.clientY, y: -e.clientX };
+      if (gyroAngle === -90) return { x: -e.clientY, y: e.clientX };
+      return { x: e.clientX, y: e.clientY };
+    }
+
+    // 左槽任意位置觸控轉向
+    let steerPid = null;
+    let steerStartX = 0;
+    let lastSteerDetent = 0;
+
+    steerBay.addEventListener('pointerdown', (e) => {
+      if (e.target === brakeBtn || brakeBtn.contains(e.target)) return;
+      steerPid = e.pointerId;
+      steerBay.setPointerCapture(e.pointerId);
+      steerBay.classList.add('touching');
+      steerStartX = getVisualXY(e).x;
+    });
+
+    steerBay.addEventListener('pointermove', (e) => {
+      if (steerPid !== e.pointerId) return;
+      const p = getVisualXY(e);
+      const maxSpan = Math.max(55, (steerWrap.clientWidth - steerKnob.offsetWidth) / 2);
+      const dx = Math.max(-maxSpan, Math.min(maxSpan, p.x - steerStartX));
+      steerKnob.style.transform = `translateX(calc(-50% + ${dx}px))`;
+      const nextSteer = Math.round((dx / maxSpan) * 60);
+
+      const detent = nextSteer === 0 ? 0 : (Math.abs(nextSteer) >= 58 ? Math.sign(nextSteer) * 2 : Math.sign(nextSteer));
+      if (detent !== lastSteerDetent) {
+        if (Math.abs(detent) === 2) triggerHaptic(12, 0.2, 0.4, 45);
+        else if (detent === 0) triggerHaptic(6, 0, 0.18, 25);
+        lastSteerDetent = detent;
+      }
+      state.steer = nextSteer;
+      sendControl();
+    });
+
+    const endSteer = (e) => {
+      if (steerPid !== e.pointerId) return;
+      steerPid = null;
+      steerBay.classList.remove('touching');
+      state.steer = 0;
+      lastSteerDetent = 0;
+      steerKnob.style.transform = 'translateX(-50%)';
+      sendControl();
+    };
+    steerBay.addEventListener('pointerup', endSteer);
+    steerBay.addEventListener('pointercancel', endSteer);
+
+    // 右槽全行程單向油門（0% 在最底 -> 往上推到頂 100%，往左橫拉進卡榫即定速！）
+    let thPid = null;
+    let thStartX = 0, thStartY = 0;
+    let lockArmed = false;
+    let lastThTick = 0;
+
+    thBay.addEventListener('pointerdown', (e) => {
+      if (e.target === brakeBtn || brakeBtn.contains(e.target) || e.target === gearBtn || gearBtn.contains(e.target)) return;
+      if (state.cruise) disengageCruise();
+      thPid = e.pointerId;
+      thBay.setPointerCapture(e.pointerId);
+      thBay.classList.add('touching');
+      const p = getVisualXY(e);
+      thStartX = p.x;
+      thStartY = p.y;
+      lockArmed = false;
+    });
+
+    thBay.addEventListener('pointermove', (e) => {
+      if (thPid !== e.pointerId) return;
+      const p = getVisualXY(e);
+      const maxTravel = Math.max(80, thWrap.clientHeight - thKnob.offsetHeight - 16);
+      const pullUp = Math.max(0, Math.min(maxTravel, thStartY - p.y));
+      const dx = p.x - thStartX;
+
+      const ratio = pullUp / maxTravel;
+      const maxCap = state.gear === 'R' ? Math.round(state.speedLimit * 0.6) : state.speedLimit;
+      const mag = Math.round(ratio * maxCap);
+      const signedVal = state.gear === 'R' ? -mag : mag;
+
+      const tick = Math.round(mag / 25);
+      if (tick !== lastThTick) {
+        triggerHaptic(7, 0.05, 0.22, 25);
+        lastThTick = tick;
+      }
+
+      // 只有 D 檔前進超過 10% 時可往左橫拉進定速卡榫
+      if (state.gear === 'D' && mag > 10) {
+        lockNotch.style.bottom = `${8 + thKnob.offsetHeight / 2 + pullUp}px`;
+        lockNotch.classList.add('visible');
+        const nextArmed = dx < -46;
+        if (nextArmed !== lockArmed) {
+          lockArmed = nextArmed;
+          lockNotch.classList.toggle('armed', lockArmed);
+          if (lockArmed) triggerHaptic([10, 24, 14], 0.25, 0.55, 65);
+        }
+      } else {
+        lockArmed = false;
+        lockNotch.classList.remove('visible', 'armed');
+      }
+
+      state.brake = 0;
+      state.throttle = signedVal;
+      thKnob.style.transform = `translate(${lockArmed ? -10 : 0}px, ${-pullUp}px)`;
+      sendControl();
+    });
+
+    const endThrottle = (e) => {
+      if (thPid !== e.pointerId) return;
+      thPid = null;
+      thBay.classList.remove('touching');
+      lockNotch.classList.remove('visible', 'armed');
+
+      if (lockArmed && state.gear === 'D' && state.throttle > 10) {
+        state.cruise = true;
+        state.cruiseThrottle = state.throttle;
+        triggerHaptic([14, 30, 20], 0.35, 0.65, 85);
+      } else {
+        state.cruise = false;
+        state.throttle = 0;
+      }
+      lockArmed = false;
+      lastThTick = 0;
+      syncKnobsFromState();
+      sendControl();
+    };
+    thBay.addEventListener('pointerup', endThrottle);
+    thBay.addEventListener('pointercancel', endThrottle);
+
+    // ==========================================
+    // 7. 鍵盤 & PS5 DualSense 全按鍵搖桿引擎
+    // ==========================================
+    const keys = {};
+    window.addEventListener('keydown', (e) => {
+      if (keys[e.code]) return;
+      keys[e.code] = true;
+      if (e.code === 'KeyR') toggleGear();
+      else applyKeys();
+    });
+    window.addEventListener('keyup', (e) => { keys[e.code] = false; applyKeys(); });
+
+    function applyKeys() {
+      const fwd = keys['KeyW'] || keys['ArrowUp'];
+      const brkKey = keys['KeyS'] || keys['ArrowDown'] || keys['Space'];
+      const left = keys['KeyA'] || keys['ArrowLeft'];
+      const right = keys['KeyD'] || keys['ArrowRight'];
+
+      if (brkKey) disengageCruise();
+      state.brake = brkKey ? 65 : 0;
+      const cap = state.gear === 'R' ? Math.round(state.speedLimit * 0.6) : state.speedLimit;
+      state.throttle = brkKey ? 0 : (fwd ? (state.gear === 'R' ? -cap : cap) : (state.cruise ? state.cruiseThrottle : 0));
+      state.steer = left ? -60 : (right ? 60 : 0);
+      syncKnobsFromState();
+      sendControl();
+    }
+
+    // 完整掃描 PS5 DualSense (免等事件、修正藍牙扳機雜訊、全按鈕支援)
+    const prevBtn = {};
+    let wasPadActive = false;
+
+    function pollGamepad() {
+      const gp = getActiveGamepad();
+      const padTag = document.getElementById('gamepadStatus');
+      if (gp) {
+        if (!wasPadActive) {
+          wasPadActive = true;
+          padTag.classList.add('on');
+        }
+
+        const isPressed = (idx) => !!(gp.buttons[idx] && gp.buttons[idx].pressed);
+        const edge = (idx) => {
+          const cur = isPressed(idx);
+          const fired = cur && !prevBtn[idx];
+          prevBtn[idx] = cur;
+          return fired;
+        };
+
+        // △ (3): 鎖定/解除定速 | □ (2): 切換 D/R | ○ (1): 雨燈
+        if (edge(3)) toggleCruise();
+        if (edge(2)) toggleGear();
+        if (edge(1)) cycleTailMode();
+
+        // D-Pad 上/下 (12/13): 調整出力上限 | L1/R1 (4/5): 調整地板燈亮度
+        if (edge(12)) updateLimit(Math.min(100, state.speedLimit + 5));
+        if (edge(13)) updateLimit(Math.max(30, state.speedLimit - 5));
+        if (edge(5)) updateFloor(Math.min(100, state.floorBright + 10));
+        if (edge(4)) updateFloor(Math.max(0, state.floorBright - 10));
+
+        // 類比 R2 (7) = 油門 | L2 (6) = 線性漸進煞車 | ✕ (0) = 手煞車
+        const gasRaw = gp.buttons[7] ? gp.buttons[7].value : 0;
+        const brkRaw = gp.buttons[6] ? gp.buttons[6].value : 0;
+        const gas = gasRaw > 0.06 ? gasRaw : 0;
+        const l2Brake = brkRaw > 0.06 ? Math.round(brkRaw * 100) : 0;
+        const xBrake = isPressed(0) ? 85 : 0;
+        const nextBrake = Math.max(l2Brake, xBrake);
+
+        if (nextBrake > 5) disengageCruise();
+
+        const cap = state.gear === 'R' ? Math.round(state.speedLimit * 0.6) : state.speedLimit;
+        let nextTh = 0;
+        if (nextBrake > 5) {
+          nextTh = 0;
+        } else if (gas > 0) {
+          nextTh = state.gear === 'R' ? -Math.round(gas * cap) : Math.round(gas * cap);
+        } else if (state.cruise && state.gear === 'D') {
+          nextTh = state.cruiseThrottle;
+        }
+
+        // 左蘑菇頭 X 軸或 D-Pad 左右 (14/15) 轉向
+        let nextSt = Math.abs(gp.axes[0] || 0) > 0.12 ? Math.round(gp.axes[0] * 60) : 0;
+        if (isPressed(14)) nextSt = -60;
+        if (isPressed(15)) nextSt = 60;
+
+        if (nextTh !== state.throttle || nextSt !== state.steer || nextBrake !== state.brake) {
+          if (nextBrake > 20 && state.brake <= 20) triggerHaptic(22, 0.55, 0.4, 90);
+          state.throttle = nextTh;
+          state.steer = nextSt;
+          state.brake = nextBrake;
+          syncKnobsFromState();
+          sendControl();
+        }
+      } else if (wasPadActive) {
+        wasPadActive = false;
+        padTag.classList.remove('on');
+      }
+      requestAnimationFrame(pollGamepad);
+    }
+    requestAnimationFrame(pollGamepad);
+
+    // ==========================================
+    // 8. 與 track.html 100% 同步的真實 3D 第一人稱賽道 POV 引擎
+    // ==========================================
+    const povCanvas = document.getElementById('povCanvas');
+    const pctx = povCanvas.getContext('2d');
+
+    // 與 track.html 完全相同的賽道幾何採樣 (1200 x 700)
+    function sampleCubic(p0, p1, p2, p3, steps) {
+      const pts = [];
+      for (let i = 0; i < steps; i++) {
+        const t = i / steps;
+        const u = 1 - t;
+        const x = u*u*u*p0[0] + 3*u*u*t*p1[0] + 3*u*t*t*p2[0] + t*t*t*p3[0];
+        const y = u*u*u*p0[1] + 3*u*u*t*p1[1] + 3*u*t*t*p2[1] + t*t*t*p3[1];
+        pts.push([x, y]);
+      }
+      return pts;
+    }
+
+    function sampleLine(p0, p1, steps) {
+      const pts = [];
+      for (let i = 0; i < steps; i++) {
+        const t = i / steps;
+        pts.push([p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t]);
+      }
+      return pts;
+    }
+
+    const trackCenter = [
+      ...sampleLine([560, 1120], [1840, 1120], 42),
+      ...sampleCubic([1840, 1120], [2180, 1120], [2180, 280], [1840, 280], 36),
+      ...sampleLine([1840, 280], [1360, 280], 18),
+      ...sampleCubic([1360, 280], [1200, 280], [1160, 520], [960, 520], 22),
+      ...sampleCubic([960, 520], [760, 520], [720, 280], [520, 280], 22),
+      ...sampleCubic([520, 280], [220, 280], [220, 1120], [560, 1120], 36)
+    ];
+
+    // 預先算好每一段賽道的左右路緣座標 (半寬 80px，跟 track.html 160px 一致)
+    const trackSegs = [];
+    const HALF_W = 80;
+    for (let i = 0; i < trackCenter.length; i++) {
+      const prev = trackCenter[(i - 1 + trackCenter.length) % trackCenter.length];
+      const curr = trackCenter[i];
+      const next = trackCenter[(i + 1) % trackCenter.length];
+      const tx = next[0] - prev[0], ty = next[1] - prev[1];
+      const len = Math.hypot(tx, ty) || 1;
+      const nx = -ty / len, ny = tx / len;
+      trackSegs.push({
+        cx: curr[0], cy: curr[1],
+        lx: curr[0] + nx * HALF_W, ly: curr[1] + ny * HALF_W,
+        rx: curr[0] - nx * HALF_W, ry: curr[1] - ny * HALF_W,
+        isCurbRed: i % 2 === 0
+      });
+    }
+
+    // 場地外牆護欄標柱 (x=60..2340, y=60..1340)
+    const wallPosts = [];
+    for (let x = 60; x <= 2340; x += 152) {
+      wallPosts.push([x, 60], [x, 1340]);
+    }
+    for (let y = 220; y <= 1180; y += 160) {
+      wallPosts.push([60, y], [2340, y]);
+    }
+
+    function resizePov() {
+      const p = povCanvas.parentElement;
+      const w = p.clientWidth;
+      const h = p.clientHeight;
+      if (w > 0 && h > 0) {
+        povCanvas.width = Math.round(w * devicePixelRatio);
+        povCanvas.height = Math.round(h * devicePixelRatio);
+        pctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+      }
+    }
+    window.addEventListener('resize', () => {
+      if (window.innerWidth > window.innerHeight && gyroAngle !== 0) setGyroAngle(0);
+      resizePov();
+      syncKnobsFromState();
+    });
+    resizePov();
+
+    function toCam(px, py, cx, cy, fx, fy, rx, ry) {
+      const dx = px - cx, dy = py - cy;
+      return { fwd: dx * fx + dy * fy, lat: dx * rx + dy * ry };
+    }
+
+    function clipEdge(a, b, near) {
+      if (a.fwd < near && b.fwd < near) return null;
+      if (a.fwd >= near && b.fwd >= near) return [a, b];
+      const t = (near - a.fwd) / (b.fwd - a.fwd);
+      const mid = { fwd: near, lat: a.lat + (b.lat - a.lat) * t };
+      return a.fwd < near ? [mid, b] : [a, mid];
+    }
+
+    function renderPov() {
+      if (document.getElementById('camStream').style.display === 'block') return;
+
+      const w = povCanvas.width / devicePixelRatio;
+      const h = povCanvas.height / devicePixelRatio;
+      const horizonY = h * 0.40;
+      const focal = w * 0.72;
+      const camH = 26;
+      const near = 10;
+
+      // 本機未連後端時自行跑相同「推力＋慣性滑行＋漸進煞車」物理
+      if (!carWorld.connected) {
+        let spd = carWorld.speed;
+        if (state.brake > 2) {
+          const decel = 0.02 + (state.brake / 100) * 0.125;
+          spd = Math.abs(spd) <= decel ? 0 : spd - Math.sign(spd) * decel;
+        } else {
+          spd += (state.throttle / 100) * 0.165;
+          spd -= 0.010 * spd + 0.0017 * spd * Math.abs(spd);
+          if (state.throttle === 0) {
+            spd = Math.abs(spd) < 0.018 ? 0 : spd - Math.sign(spd) * 0.010;
+          }
+        }
+        carWorld.speed = Math.max(-4.0, Math.min(7.2, spd));
+        if (Math.abs(carWorld.speed) > 0.05) {
+          const ds = carWorld.speed >= 0 ? 1 : -1;
+          carWorld.a += (state.steer / 60) * 0.044 * Math.min(1, Math.abs(carWorld.speed) / 1.4) * ds;
+        }
+        carWorld.x = Math.max(60, Math.min(2340, carWorld.x + Math.cos(carWorld.a) * carWorld.speed));
+        carWorld.y = Math.max(60, Math.min(1340, carWorld.y + Math.sin(carWorld.a) * carWorld.speed));
+        carWorld.kmh = (Math.abs(carWorld.speed) / 7.2) * 22.0;
+        const estA = 0.25 + 1.55 * (Math.abs(state.throttle) / 100) + 0.12 * (state.floorBright / 100);
+        document.getElementById('hudSpeed').textContent = carWorld.kmh.toFixed(1);
+        document.getElementById('hudPower').textContent = (estA * 7.8).toFixed(1);
+      } else {
+        carWorld.x += (carWorld.tx - carWorld.x) * 0.4;
+        carWorld.y += (carWorld.ty - carWorld.y) * 0.4;
+        let da = carWorld.ta - carWorld.a;
+        while (da > Math.PI) da -= Math.PI * 2;
+        while (da < -Math.PI) da += Math.PI * 2;
+        carWorld.a += da * 0.4;
+      }
+
+      const fx = Math.cos(carWorld.a), fy = Math.sin(carWorld.a);
+      const rx = -fy, ry = fx;
+
+      const proj = (c, z = 0) => [
+        w * 0.5 + (c.lat / c.fwd) * focal,
+        horizonY + ((camH - z) / c.fwd) * focal
+      ];
+
+      // 1. 天空與地面底色
+      const sky = pctx.createLinearGradient(0, 0, 0, horizonY);
+      sky.addColorStop(0, '#070910');
+      sky.addColorStop(1, '#141928');
+      pctx.fillStyle = sky;
+      pctx.fillRect(0, 0, w, horizonY);
+
+      pctx.fillStyle = '#0c0e14';
+      pctx.fillRect(0, horizonY, w, h - horizonY);
+
+      // 2. 投影真實賽道每一個分段（依距離由遠到近繪製）
+      const drawList = [];
+      for (let i = 0; i < trackSegs.length; i++) {
+        const s1 = trackSegs[i];
+        const s2 = trackSegs[(i + 1) % trackSegs.length];
+        const l1 = toCam(s1.lx, s1.ly, carWorld.x, carWorld.y, fx, fy, rx, ry);
+        const r1 = toCam(s1.rx, s1.ry, carWorld.x, carWorld.y, fx, fy, rx, ry);
+        const l2 = toCam(s2.lx, s2.ly, carWorld.x, carWorld.y, fx, fy, rx, ry);
+        const r2 = toCam(s2.rx, s2.ry, carWorld.x, carWorld.y, fx, fy, rx, ry);
+        const avgFwd = (l1.fwd + r1.fwd + l2.fwd + r2.fwd) * 0.25;
+        if (Math.max(l1.fwd, r1.fwd, l2.fwd, r2.fwd) < near || avgFwd > 1250) continue;
+        drawList.push({ l1, r1, l2, r2, avgFwd, red: s1.isCurbRed });
+      }
+      drawList.sort((a, b) => b.avgFwd - a.avgFwd);
+
+      for (const seg of drawList) {
+        const leftEdge = clipEdge(seg.l1, seg.l2, near);
+        const rightEdge = clipEdge(seg.r1, seg.r2, near);
+        if (!leftEdge || !rightEdge) continue;
+
+        const pL1 = proj(leftEdge[0]), pL2 = proj(leftEdge[1]);
+        const pR1 = proj(rightEdge[0]), pR2 = proj(rightEdge[1]);
+
+        // 賽道柏油面
+        pctx.fillStyle = '#191c26';
+        pctx.beginPath();
+        pctx.moveTo(pL1[0], pL1[1]); pctx.lineTo(pR1[0], pR1[1]);
+        pctx.lineTo(pR2[0], pR2[1]); pctx.lineTo(pL2[0], pL2[1]);
+        pctx.closePath();
+        pctx.fill();
+
+        // 左右紅白路緣石 (Curbs)
+        const curbW = Math.max(1.5, 42 / Math.max(18, seg.avgFwd));
+        pctx.strokeStyle = seg.red ? 'rgba(225, 29, 72, 0.85)' : 'rgba(255, 255, 255, 0.72)';
+        pctx.lineWidth = curbW;
+        pctx.beginPath();
+        pctx.moveTo(pL1[0], pL1[1]); pctx.lineTo(pL2[0], pL2[1]);
+        pctx.moveTo(pR1[0], pR1[1]); pctx.lineTo(pR2[0], pR2[1]);
+        pctx.stroke();
+      }
+
+      // 3. 投影真實「起終點方格線」(x=1200, y=1040..1200)
+      const sf1 = toCam(1200, 1040, carWorld.x, carWorld.y, fx, fy, rx, ry);
+      const sf2 = toCam(1200, 1200, carWorld.x, carWorld.y, fx, fy, rx, ry);
+      const sfClip = clipEdge(sf1, sf2, near);
+      if (sfClip) {
+        const a = proj(sfClip[0]), b = proj(sfClip[1]);
+        pctx.strokeStyle = '#fafafa';
+        pctx.lineWidth = Math.max(2, 180 / Math.max(20, (sfClip[0].fwd + sfClip[1].fwd) * 0.5));
+        pctx.setLineDash([6, 6]);
+        pctx.beginPath(); pctx.moveTo(a[0], a[1]); pctx.lineTo(b[0], b[1]); pctx.stroke();
+        pctx.setLineDash([]);
+      }
+
+      // 4. 投影外圍護欄柱 (接近牆壁時清楚看見邊界)
+      for (const [wx, wy] of wallPosts) {
+        const c = toCam(wx, wy, carWorld.x, carWorld.y, fx, fy, rx, ry);
+        if (c.fwd < near || c.fwd > 1100) continue;
+        const bot = proj(c, 0);
+        const top = proj(c, 28);
+        pctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+        pctx.lineWidth = Math.max(1, 55 / c.fwd);
+        pctx.beginPath(); pctx.moveTo(bot[0], bot[1]); pctx.lineTo(top[0], top[1]); pctx.stroke();
+      }
+
+      // 5. RB19 第一人稱車頭 (可轉向 Pirelli 前輪 ＋ 鼻錐 ＋ 招牌 Halo)
+      const wheelTurn = (state.steer / 60) * 10;
+      pctx.fillStyle = '#09090b';
+      pctx.strokeStyle = 'rgba(225, 29, 72, 0.8)';
+      pctx.lineWidth = 1.5;
+      pctx.beginPath();
+      pctx.roundRect(w * 0.13 + wheelTurn, h * 0.65, w * 0.14, h * 0.28, 6);
+      pctx.roundRect(w * 0.73 + wheelTurn, h * 0.65, w * 0.14, h * 0.28, 6);
+      pctx.fill(); pctx.stroke();
+
+      pctx.fillStyle = '#131c36';
+      pctx.beginPath();
+      pctx.moveTo(w * 0.44, h * 0.66); pctx.lineTo(w * 0.56, h * 0.66);
+      pctx.lineTo(w * 0.64, h); pctx.lineTo(w * 0.36, h);
+      pctx.closePath();
+      pctx.fill();
+
+      pctx.fillStyle = '#facc15';
+      pctx.fillRect(w * 0.46, h * 0.66, w * 0.08, h * 0.06);
+
+      pctx.strokeStyle = '#18181b';
+      pctx.lineWidth = Math.max(5.5, w * 0.03);
+      pctx.lineCap = 'round';
+      pctx.beginPath();
+      pctx.moveTo(w * 0.03, h);
+      pctx.quadraticCurveTo(w * 0.12, h * 0.54, w * 0.5, h * 0.52);
+      pctx.quadraticCurveTo(w * 0.88, h * 0.54, w * 0.97, h);
+      pctx.stroke();
+
+      pctx.lineWidth = Math.max(4.5, w * 0.022);
+      pctx.beginPath();
+      pctx.moveTo(w * 0.5, h * 0.52);
+      pctx.lineTo(w * 0.5, h * 0.74);
+      pctx.stroke();
+
+      requestAnimationFrame(renderPov);
+    }
+
+    updateVisuals();
+    requestAnimationFrame(renderPov);
+  </script>
+</body>
+</html>
