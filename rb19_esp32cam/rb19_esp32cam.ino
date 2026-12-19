@@ -17,9 +17,9 @@
 // DRV8833 後輪馬達 (IN1 -> GPIO 12, IN2 -> GPIO 13)
 #define PIN_MOTOR_IN1   12
 #define PIN_MOTOR_IN2   13
-// DRV8833 前輪轉向馬達 (IN3 -> GPIO 14, IN4 -> GPIO 15)
-#define PIN_STEER_IN1   14
-#define PIN_STEER_IN2   15
+// DRV8833 前輪轉向馬達 (配合 ESP32-CAM 實體排腳 IO12, IO13, IO15, IO14 直線對齊不交叉：IN3 -> GPIO 15, IN4 -> GPIO 14)
+#define PIN_STEER_IN1   15
+#define PIN_STEER_IN2   14
 // 車燈腳位
 #define PIN_TAIL_LED    2   // 車尾 3mm 紅燈
 #define PIN_FLOOR_LED   4   // 5V 地板燈 (透過 1kΩ + 鐵殼 2N2222A)
@@ -483,6 +483,14 @@ function go(){
 // 6. 初始化與主迴圈 (Core 1 專職遙控與馬達，永不卡頓)
 // ==========================================
 void setup() {
+  // 0. 開機第 1 時間立刻把所有馬達與燈腳拉低，搶在鏡頭初始化前鎖死 DRV8833（防 IO14/IO15 上拉偷轉發燙）
+  pinMode(PIN_MOTOR_IN1, OUTPUT); digitalWrite(PIN_MOTOR_IN1, LOW);
+  pinMode(PIN_MOTOR_IN2, OUTPUT); digitalWrite(PIN_MOTOR_IN2, LOW);
+  pinMode(PIN_STEER_IN1, OUTPUT); digitalWrite(PIN_STEER_IN1, LOW);
+  pinMode(PIN_STEER_IN2, OUTPUT); digitalWrite(PIN_STEER_IN2, LOW);
+  pinMode(PIN_TAIL_LED,  OUTPUT); digitalWrite(PIN_TAIL_LED,  LOW);
+  pinMode(PIN_FLOOR_LED, OUTPUT); digitalWrite(PIN_FLOOR_LED, LOW); // 確保內建閃光燈開機全滅
+
   Serial.begin(115200);
   Serial.println("\n=== RB19 ESP32-CAM Booting ===");
   const esp_partition_t *running = esp_ota_get_running_partition();
@@ -491,9 +499,7 @@ void setup() {
       running->label, (unsigned long)running->size, __DATE__, __TIME__);
   }
 
-  // 1. 先初始化鏡頭（獨立使用 LEDC Timer 3 / Channel 7，20MHz XCLK）
-  pinMode(PIN_FLOOR_LED, OUTPUT);
-  digitalWrite(PIN_FLOOR_LED, LOW); // 確保內建閃光燈開機全滅
+  // 1. 初始化鏡頭（獨立使用 LEDC Timer 3 / Channel 7，20MHz XCLK）
   initCamera();
 
   // 2. 明確綁定馬達 PWM 至 Ch 0~3 (Group 0 / Timer 0, 16kHz 8-bit 靜音高扭力)
@@ -533,12 +539,12 @@ void setup() {
     }
   }
 
-  // 開啟高功率不休眠 Wi-Fi 熱點 (softAP 後強制關閉 Modem Sleep，大幅降低圖傳延遲)
+  // 開啟低延遲不休眠 Wi-Fi 熱點（15 dBm 足夠 30m+ 距離，且大幅降低啟動尖峰電流防欠壓重開機）
   WiFi.mode(WIFI_AP);
   WiFi.softAP(AP_SSID, AP_PASS, 6, 0, 2);
   WiFi.setSleep(false);
   esp_wifi_set_ps(WIFI_PS_NONE);
-  WiFi.setTxPower(WIFI_POWER_19_5dBm);
+  WiFi.setTxPower(WIFI_POWER_15dBm);
   Serial.print("Wi-Fi AP: ");
   Serial.print(AP_SSID);
   Serial.print(" | IP: ");
