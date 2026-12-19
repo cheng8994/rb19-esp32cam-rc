@@ -1,27 +1,195 @@
 # Rastar 1:16 Red Bull RB19 — ESP32-CAM FPV RC 改裝專案
 
-將 Rastar 1:16 Red Bull RB19 玩具遙控車改裝為 **7.4V 強磁動力 ＋ Wi-Fi FPV 第一人稱圖傳 ＋ 手機 / PS5 DualSense 遙控 ＋ F1 車尾雨燈與地板燈** 的完整開源專案，內含本機雙螢幕 3D 物理模擬器。
+將 **Rastar 1:16 Red Bull RB19** 遙控車改裝為 **7.4V 強磁動力 ＋ 超低延遲 Wi-Fi FPV 圖傳 ＋ 手機 / PS5 DualSense 遙控 ＋ Wi-Fi 無線韌體更新（OTA）＋ F1 車尾雨燈與地板燈** 的完整開源專案，並附帶本機雙螢幕 3D 物理模擬器。
 
 ---
 
-## 檔案結構
+## 核心功能一覽
 
-- `index.html`：手機 / 電腦 Web 遙控器（含 3D 賽道同步第一人稱 POV、D/R 排檔、L 型卡榫定速、漸進煞車、PS5 DualSense 全按鍵支援、陀螺儀自動橫屏）
+- **動力與煞車控制（黑色 DRV8833）**：
+  - 採用 **16 kHz 靜音 PWM ＋ DRV8833 Slow Decay（慢衰減高扭力）＋ 起步死區補償（`80~256`）**，解決強磁 130 馬達低油門只嗡嗡叫不轉與 1 kHz 刺耳雜音問題。
+  - 支援 **油門緩啟動**（保護原廠塑膠齒輪）、放油門 **慣性滑行（Coast）**、**線性漸進電子煞車**，以及 **500 ms 斷線自動急煞保護**。
+  - 前輪轉向具軟硬體雙重限幅（最高 `±60%` PWM，7.4V 等效約 `4.4V`），保護原廠小型轉向馬達不燒毀。
+- **超低延遲 FPV 圖傳（OV2640 ＋ 4MB PSRAM）**：
+  - 使用 ESP-IDF 原生 `esp_http_server` 綁在 **Core 0**（Port 82），完全不干擾 Core 1 馬達遙控。
+  - 採用 **HTTP/1.1 Keep-Alive 逐幀 `/jpg` 拉取 ＋ `createImageBitmap` 硬體解碼**，根治傳統推播式 MJPEG 在 TCP / iOS Safari 堆積舊幀造成的高延遲。
+  - 介面「調整參數」內可**免重開機即時切換**：**極速**（`CIF 400×296`）、**平衡**（預設 `HVGA 480×320`）、**高清**（`VGA 640×480`）與 **180° 畫面翻轉**，左上角即時顯示 `FPS` 與每幀耗時 `ms`。
+- **Wi-Fi 網頁無線重燒（OTA）**：
+  - 採用雙槽分割區 **`min_spiffs`**（`app0` / `app1` 各 `1.9 MB`），封殼拆排針後仍可透過瀏覽器開 `http://192.168.4.1/update` 上傳 `.bin` 無線更新。
+  - 上傳開始時自動**鎖停所有馬達**、暫停鏡頭串流防止干擾 Flash 寫入、車尾紅燈恆亮提示，完成後自動重開機切換槽位。
+- **現代極簡 RC 遙控器 UI（內嵌於韌體）**：
+  - 全區塊自由拖曳左右操控槽、`D / R` 獨立排檔、L 型橫拉定速卡榫、44px iOS 風格觸控滑桿、陀螺儀自動橫屏、iPhone Home Bar 安全距、PS5 DualSense 全按鍵＋震動支援。
+- **本機雙螢幕 3D 物理模擬器**：
+  - 免接硬體即可在電腦與手機上先體驗完整操作介面與物理手感。
+
+---
+
+## 專案檔案結構
+
+- `index.html`：手機 / 電腦 Web 遙控器原始碼（含 3D 模擬 POV 與實車低延遲 `/jpg` 拉取引擎）
+- `rb19_esp32cam/web_ui.h`：由 `index.html` 經 gzip 壓縮轉換而成的 `PROGMEM` C 陣列（直接燒進 ESP32-CAM）
+- `rb19_esp32cam/rb19_esp32cam.ino`：ESP32-CAM 完整韌體（Wi-Fi AP、低延遲圖傳 `/jpg` & `/cam` & `/stream`、WebSocket 遙控、16kHz Slow Decay 馬達控制、車燈控制、Wi-Fi OTA `/update`）
 - `track.html`：電腦大螢幕第三人稱外部大賽道模擬器（`2400×1400` 賽道、單圈計時、全景/跟車鏡頭）
-- `sim_server.py`：純 Python 標準庫後端模擬伺服器（共享物理引擎、慣性滑行、PWM 漸進煞車、真實功耗模型、500ms 斷線保護）
-- `rb19_esp32cam/rb19_esp32cam.ino`：ESP32-CAM Arduino 韌體（Wi-Fi AP、OV2640 `/stream`、WebSocket 遙控、DRV8833 緩啟動與漸進煞車、車燈控制、電量回傳）
-- `docs/`：改裝示意圖與接線圖
+- `sim_server.py`：純 Python 標準庫本機模擬伺服器
+- `docs/`：改裝與接線示意圖
 
 ---
 
-## 本機雙螢幕模擬器啟動方式
+## 實戰硬體清單（BOM）
+
+| 元件 | 規格 / 說明 | 備註 |
+| :--- | :--- | :--- |
+| **主控＋鏡頭** | AI-Thinker ESP32-CAM（4MB PSRAM ＋ OV2640）＋ ESP32-CAM-MB USB 底板 | 首次燒錄與除錯用底板，開通 OTA 後可拆排針裝車 |
+| **馬達驅動** | 黑色 PCB 版 `DRV8833` 雙路驅動模組（建議備 2 顆） | **模組上方 `J1` 焊點必須焊錫短接（`en ●──●`）**才會退出休眠 |
+| **後輪馬達** | `海寶 130 2652 38` 強磁馬達（替換原廠弱力 `銳達 130 13195`） | 務必將原廠馬達端子上的 **`104` 陶瓷電容**並聯移植過去（無正負極） |
+| **前輪馬達** | 沿用原廠前輪 2 線轉向馬達 | 由韌體鎖定最高 `±60%` PWM 保護 |
+| **電池與總開關** | `2× 14500 7.4V` 鋰電池包 ＋ 3 腳撥動開關 | 開關串在 `+7.4V` 正極總線（接中間腳＋任一側腳，另一側空腳不接） |
+| **5V 降壓供電** | `Mini360` 降壓模組 ＋ `470~1000µF`（10V 或 16V）電解電容 | **先調好 `5.0V` 再接 ESP32**；電解電容並聯在 `OUT+ / OUT-`（長腳正、白條紋負）防重開機 |
+| **車尾雨燈** | `3mm` 紅色 LED ＋ `150Ω` 電阻 | 接 `GPIO 2` |
+| **5V 地板燈驅動** | 5V LED 燈條/燈珠 ＋ `1kΩ` 電阻 ＋ 鐵殼 `TO-18 2N2222A` NPN 電晶體 | `E`（凸耳旁）接地、`B`（中間）經 `1kΩ` 接 `GPIO 4`、`C`（遠側）接燈負極；**鐵殼與 C 腳相通須絕緣** |
+
+---
+
+## 精確接線對照表（對應黑色 PCB 版 DRV8833）
+
+### 1. 電源與共地
+- **7.4V 電池 `+`** ➔ 3 腳開關（中腳進、側腳出）➔ 分成兩路：
+  1. `DRV8833 VCC`（馬達主電源）
+  2. `Mini360 IN+`
+- **`Mini360 OUT+`（務必先調準 5.0V）** ➔ 並聯 `470~1000µF` 電解電容正極 ➔ 接 **`ESP32-CAM 5V`** 與 **`5V 地板燈 (+)`**。
+- **全車共地（GND）**：電池 `-`、`Mini360 IN- / OUT-`（板內已互通）、電解電容負極、`DRV8833 GND`、`ESP32-CAM GND`、車尾紅燈負極、`2N2222A E 腳` 全部共地。
+
+### 2. 黑色 DRV8833 ↔ ESP32-CAM 與馬達腳位
+> ⚠️ **提醒 1**：黑色 DRV8833 頂部中央 **`J1`** 兩點必須用焊錫連起來（`en ●──●`），否則預設在 `sleep` 休眠狀態完全不會轉。  
+> ⚠️ **提醒 2**：ESP32-CAM 背面絲印順序常為 **`IO12 → IO13 → IO15 → IO14`**（15 在 14 前面），請依板子絲印數字接線。
+
+| 黑色 DRV8833 位置 | 腳位名稱 | 連接目標 | 功能 |
+| :--- | :--- | :--- | :--- |
+| 左排第 6 格（最下） | **`IN1`** | ESP32-CAM **`IO12`** | 後輪馬達 PWM |
+| 左排第 5 格 | **`IN2`** | ESP32-CAM **`IO13`** | 後輪馬達 PWM |
+| 左排第 4 格 | **`VCC`** | **+7.4V**（開關後） | 馬達驅動電源 |
+| 左排第 3 格 | **`GND`** | **GND**（共地） | 訊號與電源共地 |
+| 左排第 2 格 | **`IN3`** | ESP32-CAM **`IO14`** | 前輪轉向 PWM |
+| 左排第 1 格（最上） | **`IN4`** | ESP32-CAM **`IO15`** | 前輪轉向 PWM |
+| 右排第 2、3 格 | **`OUT1` / `OUT2`** | **後輪海寶 130 馬達**（並聯 `104` 陶瓷電容） | 驅動動力 |
+| 右排第 4、5 格 | **`OUT3` / `OUT4`** | **前輪轉向馬達** | 左右轉向 |
+| 右排第 1、6 格 | `EEP` / `ULT` | 空接 | `J1` 焊通後免接 |
+
+### 3. 車燈控制腳位
+| 項目 | ESP32-CAM 腳位 | 接法 |
+| :--- | :--- | :--- |
+| **車尾 3mm 紅燈** | **`IO2`**（GPIO 2） | `IO2` ➔ `150Ω` ➔ 紅燈長腳 (`+`)；短腳 (`-`) ➔ `GND` |
+| **5V 地板燈** | **`IO4`**（GPIO 4） | `IO4` ➔ `1kΩ` ➔ `2N2222A B（中腳）`；`E（凸耳旁）` ➔ `GND`；`C（遠側）` ➔ 地板燈負極；地板燈正極 ➔ `5V` |
+
+> 💡 `GPIO 4` 同時連著 ESP32-CAM 板載超亮白光閃光燈，韌體與 UI 已預設 `floorBright = 0` 確保開機全滅。
+
+---
+
+## 從零重做：環境安裝、編譯與燒錄指南
+
+### 1. 安裝工具與函式庫（Windows PowerShell）
+安裝 [Arduino CLI](https://arduino.github.io/arduino-cli/) 後執行：
+
+```powershell
+arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+arduino-cli core update-index
+arduino-cli core install esp32:esp32@4.0.0
+arduino-cli lib install "WebSockets" "ArduinoJson"
+```
+
+### 2. （若修改了 `index.html`）重新打包 `web_ui.h`
+改完 `index.html` 後，先將它 gzip 壓縮進 `rb19_esp32cam/web_ui.h`：
+
+```powershell
+python -c "import gzip; raw=open(r'index.html','rb').read(); gz=gzip.compress(raw,9); open(r'rb19_esp32cam/web_ui.h','w',encoding='ascii').write('#pragma once\n#include <pgmspace.h>\nconst size_t INDEX_HTML_GZ_LEN = %d;\nconst uint8_t INDEX_HTML_GZ[] PROGMEM = {%s};\n'%(len(gz),','.join(str(b) for b in gz))); print('Packed:', len(raw), '->', len(gz), 'bytes')"
+```
+
+### 3. 編譯「雙槽 OTA 版」韌體（輸出 `.bin`）
+務必指定 **`PartitionScheme=min_spiffs`**（雙槽 1.9MB App，才能使用 Wi-Fi OTA）：
+
+```powershell
+arduino-cli compile --fqbn esp32:esp32:esp32cam:PartitionScheme=min_spiffs --output-dir build rb19_esp32cam
+```
+
+編譯完成後會在 `build/rb19_esp32cam.ino.bin` 產出可直接無線上傳的韌體檔。
+
+### 4. 首次有線燒錄（建立雙槽 OTA 分割區）
+將 ESP32-CAM 插在 `ESP32-CAM-MB` USB 底板上（假設序列埠為 `COM5`）：
+
+```powershell
+arduino-cli upload -p COM5 --fqbn esp32:esp32:esp32cam:PartitionScheme=min_spiffs,UploadSpeed=256000 --input-dir build rb19_esp32cam
+```
+
+開機後透過序列埠（`115200`）看到以下訊息代表一切正常：
+```text
+OTA Ready -> Slot: app0 (Max 1966080 B)
+PSRAM: YES | FreePSRAM: 4192124
+Camera init: OK (0x0)
+LEDC check -> Cam HS_T3: 0 Hz | Cam LS_T3: 20000000 Hz | PWM HS_T0: 16000 Hz
+Wi-Fi AP: RB19_FPV | IP: 192.168.4.1
+```
+
+---
+
+## Wi-Fi 無線重燒（OTA）操作流程
+
+只要已經做過上述「首次有線燒錄」，裝進車殼、拆掉排針焊死之後，每次修改程式都不必再拆車：
+
+1. 修改 `rb19_esp32cam/rb19_esp32cam.ino`（或改完 `index.html` 重打包 `web_ui.h`），執行上面的 `arduino-cli compile ... --output-dir build` 產生 `build/rb19_esp32cam.ino.bin`。
+2. 電腦或手機連上車子的 Wi-Fi 熱點：
+   - **SSID**：`RB19_FPV`
+   - **密碼**：`12345678`
+3. 瀏覽器開啟 **`http://192.168.4.1/update`**。
+4. 選擇 **`build/rb19_esp32cam.ino.bin`** ➔ 點「**開始無線燒錄**」（馬達會自動鎖停、尾燈恆亮，請勿切斷電源）。
+5. 約 10 秒進度條達 100% 後車子會自動重啟；重進 `/update` 若看到槽位在 `app0` ↔ `app1` 之間切換，即表示無線更新成功！
+
+---
+
+## 裝車拆排針教學與有線救磚腳位
+
+### 拆掉 ESP32-CAM 排針（不傷 PCB 焊盤）
+1. **切勿整排 8 根硬拔**（極易拉斷孔內銅箔）。
+2. 先用小平口起子把排針底部的**黑色塑膠座往上撬起整條抽掉**，或用斜口鉗把塑膠座一格一格剪開剝除，只留單根裸針。
+3. 烙鐵頭沾一點新錫貼在單根焊點加熱 2～3 秒，待錫完全融化後用尖嘴鉗**輕輕垂直抽拔**即可。
+
+### 萬一需要「有線救磚重燒」必接的 5 隻腳
+若拆掉排針後極端情況需要接回 USB-TTL / 底板有線燒錄，需要以下 5 條線（外加板上的 Reset 按鈕）：
+
+| ESP32-CAM 腳位 | 接法 |
+| :--- | :--- |
+| **`5V`** | 接燒錄器 `5V`（或車上 Mini360 5V） |
+| **`GND`** | 接燒錄器 `GND` |
+| **`U0R`**（RX） | 接 USB-TTL **`TX`**（或原 MB 底板對應孔） |
+| **`U0T`**（TX） | 接 USB-TTL **`RX`**（或原 MB 底板對應孔） |
+| **`IO0`** | **上電／按 Reset 前先短接 `GND`** 進入下載模式；燒完**斷開**再按 Reset 正常開機 |
+
+---
+
+## 實戰踩坑與除錯筆記（重要！）
+
+1. **ESP32 Core 4.0.0 鏡頭 `< 1 FPS`（LEDC Timer 衝突）**：
+   - `esp_camera` 預設用 `LEDC_TIMER_0 / CHANNEL_0` 產生 20MHz `XCLK`，但 Arduino Core 4.0.0 的 `analogWrite()` 不知道它被佔用，會直接搶走 `Timer 0` 並覆寫成 `1 kHz`，導致鏡頭幾乎卡死。
+   - **本專案解法**：鏡頭隔離到 **`LEDC_TIMER_3 / CHANNEL_7`**，馬達固定用 `ledcAttachChannel(..., 16000, 8, 0..3)`（Timer 0）、車燈用 `Ch 4..5`（Timer 1），完全不呼叫 `analogWrite()`，實測硬體取幀恢復 `32 FPS`。
+2. **海寶 130 後輪馬達只發出嗡嗡聲卻不轉**：
+   - 傳統 Fast Decay（`PWM / 0`）+ 1 kHz 在低中油門扭力太弱且易觸發過流保護。
+   - **本專案解法**：改用 **DRV8833 Slow Decay（`256` 與 `256 - pwmVal`）＋ 16 kHz PWM ＋ 起步死區補償（`80~256`）**。若落地重負載仍觸發單路 1.5A 過流保護，可將第一顆 DRV8833 雙通道並聯（`IN1+IN3`、`IN2+IN4`、`OUT1+OUT3`、`OUT2+OUT4`）成 3A~4A 通道專推後輪，第二顆推前輪。
+3. **圖傳延遲高 / 畫面卡頓**：
+   - 本專案改用 HTTP Keep-Alive `/jpg` 拉取、雙緩衝 `fb_count = 2` + `CAMERA_GRAB_LATEST`，並在 `WiFi.softAP()` **之後**呼叫 `WiFi.setSleep(false)` 與 `esp_wifi_set_ps(WIFI_PS_NONE)`。
+4. **開機顯示 `Camera init: FAILED (0x106)`**：
+   - 幾乎都是 OV2640 黑色 FPC 排線鬆脫或沒插到底，斷電重插並壓緊黑色排線扣即可。
+5. **鏡頭畫面偏霧或失焦**：
+   - 檢查 OV2640 鏡頭玻璃表面是否有極小的透明保護膜沒撕；若景深模糊，可看著手機即時畫面輕輕旋轉最前端鏡頭環手動調焦。
+
+---
+
+## 本機雙螢幕 3D 模擬器啟動方式
 
 ```powershell
 python sim_server.py
 ```
 
-- **電腦外部大賽道視角**：打開 `http://localhost:8080/track.html`
-- **手機遙控器（同 Wi-Fi）**：打開 `http://<電腦區網IP>:8080/index.html`
+- **電腦外部大賽道視角**：`http://localhost:8080/track.html`
+- **手機遙控器（同區網 Wi-Fi）**：`http://<電腦區網IP>:8080/index.html`
 
 ### PS5 DualSense 對應按鍵
 | 按鍵 | 功能 |
@@ -38,25 +206,9 @@ python sim_server.py
 
 ---
 
-## 硬體接線對照表（ESP32-CAM ＋ DRV8833 ＋ Mini360）
-
-| 模組 / 元件 | 腳位 | 連接目標 |
-| :--- | :--- | :--- |
-| **7.4V 14500 電池** | `+` / `-` | 原廠底盤開關 ➔ `DRV8833 VCC` 與 `Mini360 IN+`（全車共地 GND） |
-| **Mini360 降壓** | `OUT+` (**先調成 5.0V**) | `ESP32-CAM 5V` ＋ `5V 地板燈條 (+)` |
-| **後輪 130 馬達** | `AOUT1`, `AOUT2` (JST) | `ESP32-CAM GPIO 12, 13` ➔ `DRV8833 AIN1, AIN2` |
-| **前輪轉向馬達** | `BOUT1`, `BOUT2` (JST) | `ESP32-CAM GPIO 14, 15` ➔ `DRV8833 BIN1, BIN2` |
-| **車尾 3mm 紅燈** | `+` (串 150Ω 電阻) | `ESP32-CAM GPIO 2` |
-| **5V 地板燈條** | 控制端 | `ESP32-CAM GPIO 4` |
-| **電池電壓分壓** | `20kΩ` + `10kΩ` 中點 | `ESP32-CAM GPIO 33` (ADC) |
-
-> **注意**：`Mini360` 務必先用三用電表調至 **5.0V** 後再接上 `ESP32-CAM`；外接 `2.4G IPEX` 天線需將板載天線座旁 `0Ω` 電阻改焊至外接天線側。
-
----
-
 ## 改裝與接線示意圖
 
-### 完整電子接線圖
+### 完整電子接線示意
 ![完整電子接線圖](docs/wiring_schematic.jpg)
 
 ### 上下殼分離組裝爆炸圖

@@ -327,7 +327,7 @@
       flex-shrink: 0;
     }
 
-    #camStream { width: 100%; height: 100%; object-fit: cover; display: none; }
+    #camStream, #camCanvas { width: 100%; height: 100%; object-fit: cover; display: none; }
     #povCanvas { width: 100%; height: 100%; display: block; }
 
     .pov-tag {
@@ -447,17 +447,39 @@
       position: absolute;
       top: calc(100% + 8px);
       left: 0; right: 0;
-      padding: 16px;
+      padding: 12px;
       border-radius: 16px;
       background: rgba(18, 20, 27, 0.98);
       border: 1px solid var(--hairline-hi);
       box-shadow: 0 18px 40px rgba(0, 0, 0, 0.85);
       display: none;
       flex-direction: column;
-      gap: 14px;
+      gap: 10px;
       z-index: 40;
     }
     .tune-sheet.open { display: flex; }
+
+    .cam-seg {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr auto;
+      gap: 6px;
+    }
+    .cam-opt {
+      height: 36px;
+      padding: 0 8px;
+      border-radius: 10px;
+      background: var(--bay);
+      border: 1px solid var(--hairline);
+      color: var(--text-2);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .cam-opt.active {
+      background: #222634;
+      border-color: var(--hairline-hi);
+      color: var(--text);
+    }
 
     .tune-row { display: flex; flex-direction: column; gap: 6px; }
     .tune-head {
@@ -778,6 +800,7 @@
       <section class="center-console">
         <div class="pov-bezel">
           <img id="camStream" src="" alt="ESP32-CAM POV" />
+          <canvas id="camCanvas"></canvas>
           <canvas id="povCanvas"></canvas>
           <span class="pov-tag" id="povTag">POV // 3D SYNC</span>
           <button class="pov-snap" onclick="takeSnapshot()" title="拍照">
@@ -809,9 +832,15 @@
           </div>
 
           <div class="tune-sheet" id="tuneSheet">
+            <div class="cam-seg">
+              <button class="cam-opt" id="camFast" onclick="setCamMode('fast')">極速</button>
+              <button class="cam-opt active" id="camBal" onclick="setCamMode('bal')">平衡</button>
+              <button class="cam-opt" id="camHd" onclick="setCamMode('hd')">高清</button>
+              <button class="cam-opt" id="camFlip" onclick="toggleCamFlip()">180°</button>
+            </div>
             <div class="touch-fader" id="floorFader">
-              <div class="touch-fader-fill" id="floorFill" style="width:40%;"></div>
-              <div class="touch-fader-lbl"><span>地板燈亮度</span><strong id="floorVal">40%</strong></div>
+              <div class="touch-fader-fill" id="floorFill" style="width:0%;"></div>
+              <div class="touch-fader-lbl"><span>地板燈亮度</span><strong id="floorVal">0%</strong></div>
             </div>
             <div class="touch-fader" id="limitFader">
               <div class="touch-fader-fill amber" id="limitFill" style="width:64%;"></div>
@@ -860,7 +889,7 @@
       brake: 0,          // 0 ~ 100 線性漸進煞車力道
       steer: 0,          // -60 ~ 60
       tailMode: 1,       // 0: 關, 1: 恆亮, 2: F1 4Hz
-      floorBright: 40,   // 0 ~ 100
+      floorBright: 0,    // 0 ~ 100 (預設關閉，避免開機亮閃光燈)
       speedLimit: 75,    // 30 ~ 100
       cruise: false,
       cruiseThrottle: 40
@@ -1044,18 +1073,125 @@
       }
     }
 
+    let camLoopStarted = false;
+    let liveCamActive = false;
+    let camMode = 'bal';
+    let camFlipped = false;
+
+    function setCamMode(mode) {
+      camMode = mode;
+      document.getElementById('camFast').classList.toggle('active', mode === 'fast');
+      document.getElementById('camBal').classList.toggle('active', mode === 'bal');
+      document.getElementById('camHd').classList.toggle('active', mode === 'hd');
+      triggerHaptic(8, 0, 0.2, 25);
+      if (location.protocol !== 'file:' && location.port !== '8080') {
+        const host = location.hostname || '192.168.4.1';
+        fetch(`http://${host}:82/cam?mode=${mode}`, { mode: 'cors', cache: 'no-store' }).catch(() => {});
+      }
+    }
+
+    function toggleCamFlip() {
+      camFlipped = !camFlipped;
+      document.getElementById('camFlip').classList.toggle('active', camFlipped);
+      triggerHaptic(8, 0, 0.2, 25);
+      if (location.protocol !== 'file:' && location.port !== '8080') {
+        const host = location.hostname || '192.168.4.1';
+        fetch(`http://${host}:82/cam?flip=${camFlipped ? 1 : 0}`, { mode: 'cors', cache: 'no-store' }).catch(() => {});
+      }
+    }
+
+    // 超低延遲「逐幀拉取」引擎：瀏覽器收完才抓下一幀，絕不在 TCP / Safari 堆積舊畫面！
+    function startLowLatencyCam(host) {
+      if (camLoopStarted) return;
+      camLoopStarted = true;
+      const canvas = document.getElementById('camCanvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+      const pov = document.getElementById('povCanvas');
+      const tag = document.getElementById('povTag');
+      const url = `http://${host}:82/jpg`;
+      let frames = 0;
+      let fpsStart = performance.now();
+      let smoothMs = 0;
+
+      (async function pullLoop() {
+        while (true) {
+          if (document.hidden) {
+            await new Promise((r) => setTimeout(r, 250));
+            continue;
+          }
+          const t0 = performance.now();
+          const ac = new AbortController();
+          const timer = setTimeout(() => ac.abort(), 1500);
+          try {
+            const res = await fetch(url, { mode: 'cors', cache: 'no-store', signal: ac.signal });
+            clearTimeout(timer);
+            if (!res.ok) throw new Error(res.status);
+            const blob = await res.blob();
+            if (typeof createImageBitmap === 'function') {
+              const bmp = await createImageBitmap(blob);
+              if (canvas.width !== bmp.width || canvas.height !== bmp.height) {
+                canvas.width = bmp.width;
+                canvas.height = bmp.height;
+              }
+              ctx.drawImage(bmp, 0, 0);
+              bmp.close();
+            } else {
+              const objUrl = URL.createObjectURL(blob);
+              await new Promise((resolve, reject) => {
+                const im = new Image();
+                im.onload = () => {
+                  if (canvas.width !== im.naturalWidth || canvas.height !== im.naturalHeight) {
+                    canvas.width = im.naturalWidth;
+                    canvas.height = im.naturalHeight;
+                  }
+                  ctx.drawImage(im, 0, 0);
+                  URL.revokeObjectURL(objUrl);
+                  resolve();
+                };
+                im.onerror = () => { URL.revokeObjectURL(objUrl); reject(); };
+                im.src = objUrl;
+              });
+            }
+            if (!liveCamActive) {
+              liveCamActive = true;
+              canvas.style.display = 'block';
+              pov.style.display = 'none';
+            }
+            const dt = performance.now() - t0;
+            smoothMs = smoothMs ? (smoothMs * 0.8 + dt * 0.2) : dt;
+            frames++;
+            const now = performance.now();
+            if (now - fpsStart >= 1000) {
+              const fps = Math.round(frames * 1000 / (now - fpsStart));
+              tag.textContent = `LIVE · ${fps} FPS · ${Math.round(smoothMs)}ms`;
+              frames = 0;
+              fpsStart = now;
+            }
+          } catch (_) {
+            clearTimeout(timer);
+            await new Promise((r) => setTimeout(r, 180));
+          }
+        }
+      })();
+    }
+
     function initConnection() {
       if (location.protocol === 'file:') return;
 
-      const camImg = document.getElementById('camStream');
-      camImg.src = '/stream';
-      camImg.onload = () => {
-        camImg.style.display = 'block';
-        document.getElementById('povCanvas').style.display = 'none';
-        document.getElementById('povTag').textContent = 'POV // OV2640 LIVE';
-      };
-
       const host = location.hostname || '192.168.4.1';
+      if (location.port === '8080') {
+        const camImg = document.getElementById('camStream');
+        camImg.crossOrigin = 'anonymous';
+        camImg.src = '/stream';
+        camImg.onload = () => {
+          camImg.style.display = 'block';
+          document.getElementById('povCanvas').style.display = 'none';
+          document.getElementById('povTag').textContent = 'POV // LIVE';
+        };
+      } else {
+        // ESP32-CAM 實機：啟動 Core 0 Keep-Alive 低延遲逐幀圖傳
+        startLowLatencyCam(host);
+      }
       ws = new WebSocket(`ws://${host}:81`);
       ws.onopen = () => {
         carWorld.connected = true;
@@ -1182,10 +1318,14 @@
 
     function takeSnapshot() {
       triggerHaptic(10, 0, 0.25, 35);
+      const camC = document.getElementById('camCanvas');
       const cam = document.getElementById('camStream');
       const pov = document.getElementById('povCanvas');
       const out = document.createElement('canvas');
-      if (cam.style.display === 'block' && cam.naturalWidth > 0) {
+      if (liveCamActive && camC.width > 0) {
+        out.width = camC.width; out.height = camC.height;
+        out.getContext('2d').drawImage(camC, 0, 0);
+      } else if (cam.style.display === 'block' && cam.naturalWidth > 0) {
         out.width = cam.naturalWidth; out.height = cam.naturalHeight;
         out.getContext('2d').drawImage(cam, 0, 0);
       } else {
@@ -1567,7 +1707,7 @@
     }
 
     function renderPov() {
-      if (document.getElementById('camStream').style.display === 'block') return;
+      if (liveCamActive || document.getElementById('camStream').style.display === 'block') return;
 
       const w = povCanvas.width / devicePixelRatio;
       const h = povCanvas.height / devicePixelRatio;
