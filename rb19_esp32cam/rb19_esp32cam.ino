@@ -82,6 +82,40 @@ bool blinkState = false;
 int lastTailPwm = -1;
 int lastFloorPwm = -1;
 
+// 可透過 http://rb19.local/tune 即時調整並永久記憶於 NVS 的進階參數
+int cfgMinRearPwm   = 95;   // 後輪起步最低 PWM (60 ~ 180)
+int cfgMinSteerPwm  = 185;  // 前輪起步最低 PWM (100 ~ 230)
+int cfgMaxSteerPwm  = 245;  // 前輪最大轉向 PWM (140 ~ 256)
+int cfgSpdStep      = 8;    // 速度模式爬升斜率 (2 ~ 20 / 15ms)
+int cfgAccGainX10   = 45;   // 加速度模式靈敏度 x10 (15 ~ 80 => 1.5 ~ 8.0)
+int cfgTailIdlePwm  = 140;  // 車尾雨燈恆亮亮度 (40 ~ 255)
+int cfgTxPowerLevel = 1;    // 0: 8.5dBm, 1: 11dBm, 2: 15dBm, 3: 19.5dBm
+int cfgCpuLowPower  = 1;    // 1: 無鏡頭時降頻 80MHz 省電, 0: 維持 240MHz
+
+wifi_power_t getWifiTxPowerEnum(int lvl) {
+  switch (lvl) {
+    case 0: return WIFI_POWER_8_5dBm;
+    case 2: return WIFI_POWER_15dBm;
+    case 3: return WIFI_POWER_19_5dBm;
+    default: return WIFI_POWER_11dBm;
+  }
+}
+
+void loadTuneConfig() {
+  Preferences tp;
+  tp.begin("rb19tune", true);
+  cfgMinRearPwm   = constrain(tp.getInt("mr", 95),   60, 180);
+  cfgMinSteerPwm  = constrain(tp.getInt("ms", 185), 100, 230);
+  cfgMaxSteerPwm  = constrain(tp.getInt("xs", 245), 140, 256);
+  if (cfgMinSteerPwm > cfgMaxSteerPwm) cfgMinSteerPwm = cfgMaxSteerPwm;
+  cfgSpdStep      = constrain(tp.getInt("ss", 8),     2,  20);
+  cfgAccGainX10   = constrain(tp.getInt("ag", 45),   15,  80);
+  cfgTailIdlePwm  = constrain(tp.getInt("tl", 140),  40, 255);
+  cfgTxPowerLevel = constrain(tp.getInt("tx", 1),     0,   3);
+  cfgCpuLowPower  = tp.getInt("cp", 1) ? 1 : 0;
+  tp.end();
+}
+
 // ==========================================
 // 3. 馬達與線性漸進電子煞車 (DRV8833 Fast Decay 4kHz 高扭力)
 // ==========================================
@@ -101,10 +135,10 @@ void applyMotorOutput(int throttle, int brakePct) {
     return;
   }
 
-  // 指數平滑曲線 (Exponential Curve)：低速區細膩柔和、不易爆衝又省電，大推後段一樣有力
+  // 指數平滑曲線 (Exponential Curve)：起點由 /tune 即時調整
   float norm = mag / 100.0f;
   float curved = norm * norm * 0.6f + norm * 0.4f;
-  int pwmVal = (mag >= 95) ? 256 : (int)(95 + curved * 161.0f);
+  int pwmVal = (mag >= 95) ? 256 : (int)(cfgMinRearPwm + curved * (256.0f - cfgMinRearPwm));
   if (throttle > 0) {
     ledcWrite(PIN_MOTOR_IN1, pwmVal);
     ledcWrite(PIN_MOTOR_IN2, 0);
@@ -123,8 +157,8 @@ void applySteerOutput(int steer) {
     return;
   }
 
-  // 前輪轉向強化 (20kHz 靜音 Fast Decay 185~245)：轉彎更有力，同時避免死鎖 256 過熱
-  int pwmVal = map(mag, 1, 60, 185, 245);
+  // 前輪轉向區間由 /tune 即時調整 (20kHz 靜音 Fast Decay)
+  int pwmVal = map(mag, 1, 60, cfgMinSteerPwm, cfgMaxSteerPwm);
   if (safeSteer > 0) {
     ledcWrite(PIN_STEER_IN1, pwmVal);
     ledcWrite(PIN_STEER_IN2, 0);
@@ -496,6 +530,7 @@ const char OTA_PAGE_TMPL[] PROGMEM = R"rawliteral(<!DOCTYPE html>
       <a href="/wifi?clear=1" style="display:flex;align-items:center;justify-content:center;padding:0 12px;height:40px;border-radius:12px;border:1px solid rgba(255,255,255,.18);color:#94a3b8;text-decoration:none;font-size:12px">清除</a>
     </div>
   </form>
+  <a class="back" href="/tune" style="color:#60a5fa">⚙ 進階調校參數 (/tune)</a>
   <a class="back" href="/">← 返回 RB19 遙控器</a>
 </div><script>
 function go(){
@@ -531,6 +566,7 @@ void setup() {
 
   Serial.begin(115200);
   Serial.println("\n=== RB19 ESP32-CAM Booting ===");
+  loadTuneConfig();
   const esp_partition_t *running = esp_ota_get_running_partition();
   if (running) {
     Serial.printf("OTA Ready -> Slot: %s (Max %lu B) | Build: %s %s\n",
@@ -541,11 +577,13 @@ void setup() {
   btStop(); // 徹底關閉藍牙射頻省電
   initCamera();
   if (!cameraReady) {
-    // 沒插鏡頭時：暫停 20MHz XCLK 時脈消除雜訊並降頻至 80MHz（Wi-Fi 運作最低頻率，大幅省電降溫！）
+    // 沒插鏡頭時：暫停 20MHz XCLK 時脈消除雜訊；若開啟省電模式則降頻至 80MHz
     ledc_timer_pause(LEDC_LOW_SPEED_MODE, LEDC_TIMER_3);
     pinMode(XCLK_GPIO_NUM, INPUT);
-    setCpuFrequencyMhz(80);
-    Serial.println("Low-power mode -> CPU: 80MHz | XCLK: OFF | BT: OFF");
+    if (cfgCpuLowPower) {
+      setCpuFrequencyMhz(80);
+    }
+    Serial.printf("No-Cam mode -> CPU: %luMHz | XCLK: OFF | BT: OFF\n", (unsigned long)getCpuFrequencyMhz());
   }
 
   // 2. 明確綁定獨立 LEDC Timer，完全與鏡頭 XCLK (LS Timer 3 / Ch 7, 20MHz) 隔離！
@@ -597,7 +635,7 @@ void setup() {
   esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW20);
   WiFi.setSleep(false);
   esp_wifi_set_ps(WIFI_PS_NONE);
-  WiFi.setTxPower(WIFI_POWER_11dBm); // 已外接天線：11 dBm 訊號仍強且大幅省電降溫
+  WiFi.setTxPower(getWifiTxPowerEnum(cfgTxPowerLevel));
   Serial.print("Wi-Fi AP: ");
   Serial.print(AP_SSID);
   Serial.print(" | IP: ");
@@ -614,6 +652,88 @@ void setup() {
   server.on("/", HTTP_GET, []() {
     server.sendHeader("Content-Encoding", "gzip");
     server.send_P(200, "text/html; charset=utf-8", (const char*)INDEX_HTML_GZ, INDEX_HTML_GZ_LEN);
+  });
+
+  server.on("/tune", HTTP_GET, []() {
+    String h = F("<!DOCTYPE html><html lang='zh-TW'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+      "<title>RB19 進階調校</title><style>"
+      "body{margin:0;background:#0a0b0e;color:#fafafa;font-family:-apple-system,BlinkMacSystemFont,sans-serif;padding:18px;box-sizing:border-box}"
+      ".card{max-width:440px;margin:0 auto;background:#12141a;border:1px solid rgba(255,255,255,.12);border-radius:18px;padding:20px}"
+      "h1{margin:0 0 4px;font-size:18px;display:flex;align-items:center;gap:8px}h1::before{content:'';width:4px;height:18px;border-radius:2px;background:#e11d48}"
+      ".sub{font-size:12px;color:#8e95a5;margin-bottom:16px}"
+      ".row{margin-bottom:14px}.lbl{display:flex;justify-content:space-between;font-size:13px;margin-bottom:6px;color:#e2e8f0}"
+      ".lbl b{font-family:ui-monospace,monospace;color:#f59e0b}input[type=range]{width:100%;height:28px;accent-color:#e11d48}"
+      "select{width:100%;height:38px;border-radius:10px;border:1px solid rgba(255,255,255,.18);background:#0d0f14;color:#fafafa;padding:0 10px;font-size:13px}"
+      ".btns{display:flex;gap:8px;margin-top:16px}button{flex:1;height:44px;border:none;border-radius:12px;background:#e11d48;color:#fff;font-size:14px;font-weight:700;cursor:pointer}"
+      "a.btn{display:flex;align-items:center;justify-content:center;padding:0 14px;height:44px;border-radius:12px;border:1px solid rgba(255,255,255,.18);color:#94a3b8;text-decoration:none;font-size:13px}"
+      ".links{display:flex;justify-content:space-between;margin-top:14px;font-size:13px}.links a{color:#8e95a5;text-decoration:none}"
+      "</style></head><body><div class='card'><h1>RB19 進階參數調校</h1>"
+      "<div class='sub'>儲存於 ESP32 永久記憶（免重編譯，斷電與 OTA 不遺失）｜ 目前 CPU: ");
+    h += String(getCpuFrequencyMhz());
+    h += F(" MHz</div><form method='POST' action='/tune'>");
+    auto addSlider = [&](const char* name, const char* label, int val, int mn, int mx) {
+      h += "<div class='row'><div class='lbl'><span>"; h += label; h += "</span><b id='v_"; h += name; h += "'>";
+      h += String(val); h += "</b></div><input type='range' name='"; h += name; h += "' min='"; h += String(mn);
+      h += "' max='"; h += String(mx); h += "' value='"; h += String(val);
+      h += "' oninput=\"document.getElementById('v_"; h += name; h += "').textContent=this.value\"></div>";
+    };
+    addSlider("mr", "後輪起步最低 PWM（越大越易啟動）", cfgMinRearPwm, 60, 180);
+    addSlider("ms", "前輪起步最低 PWM", cfgMinSteerPwm, 100, 230);
+    addSlider("xs", "前輪最大轉向 PWM（256=滿血）", cfgMaxSteerPwm, 140, 256);
+    addSlider("ss", "速度模式爬升斜率（越大越跟手）", cfgSpdStep, 2, 20);
+    addSlider("ag", "加速模式靈敏度 ×10（45 = 4.5）", cfgAccGainX10, 15, 80);
+    addSlider("tl", "車尾雨燈恆亮亮度（煞車固定 255）", cfgTailIdlePwm, 40, 255);
+    h += F("<div class='row'><div class='lbl'><span>Wi-Fi 發射功率（越低越省電）</span></div><select name='tx'>");
+    const char* txNames[4] = {"8.5 dBm（極省電，外接天線近距）", "11 dBm（推薦，省電穩定）", "15 dBm（中強）", "19.5 dBm（滿血最遠）"};
+    for (int i = 0; i < 4; i++) {
+      h += "<option value='"; h += String(i); h += "'"; if (i == cfgTxPowerLevel) h += " selected";
+      h += ">"; h += txNames[i]; h += "</option>";
+    }
+    h += F("</select></div><div class='row'><div class='lbl'><span>無鏡頭 CPU 省電頻率（重啟生效）</span></div><select name='cp'>");
+    h += String("<option value='1'") + (cfgCpuLowPower ? " selected" : "") + ">80 MHz（最省電推薦）</option>";
+    h += String("<option value='0'") + (!cfgCpuLowPower ? " selected" : "") + ">240 MHz（全速）</option></select></div>";
+    h += F("<div class='btns'><button type='submit'>儲存並即時套用</button><a class='btn' href='/tune?reset=1'>恢復預設</a></div>"
+      "</form><div class='links'><a href='/'>← 遙控器</a><a href='/update'>韌體更新 / Wi-Fi →</a></div></div></body></html>");
+    if (server.hasArg("reset")) {
+      Preferences tp; tp.begin("rb19tune", false); tp.clear(); tp.end();
+      loadTuneConfig();
+      WiFi.setTxPower(getWifiTxPowerEnum(cfgTxPowerLevel));
+      server.sendHeader("Location", "/tune"); server.send(302, "text/plain", "");
+      return;
+    }
+    server.send(200, "text/html; charset=utf-8", h);
+  });
+
+  server.on("/tune", HTTP_POST, []() {
+    int oldCpu = cfgCpuLowPower;
+    if (server.hasArg("mr")) cfgMinRearPwm   = constrain(server.arg("mr").toInt(),  60, 180);
+    if (server.hasArg("ms")) cfgMinSteerPwm  = constrain(server.arg("ms").toInt(), 100, 230);
+    if (server.hasArg("xs")) cfgMaxSteerPwm  = constrain(server.arg("xs").toInt(), 140, 256);
+    if (cfgMinSteerPwm > cfgMaxSteerPwm) cfgMinSteerPwm = cfgMaxSteerPwm;
+    if (server.hasArg("ss")) cfgSpdStep      = constrain(server.arg("ss").toInt(),   2,  20);
+    if (server.hasArg("ag")) cfgAccGainX10   = constrain(server.arg("ag").toInt(),  15,  80);
+    if (server.hasArg("tl")) cfgTailIdlePwm  = constrain(server.arg("tl").toInt(),  40, 255);
+    if (server.hasArg("tx")) cfgTxPowerLevel = constrain(server.arg("tx").toInt(),   0,   3);
+    if (server.hasArg("cp")) cfgCpuLowPower  = server.arg("cp").toInt() ? 1 : 0;
+
+    Preferences tp;
+    tp.begin("rb19tune", false);
+    tp.putInt("mr", cfgMinRearPwm);
+    tp.putInt("ms", cfgMinSteerPwm);
+    tp.putInt("xs", cfgMaxSteerPwm);
+    tp.putInt("ss", cfgSpdStep);
+    tp.putInt("ag", cfgAccGainX10);
+    tp.putInt("tl", cfgTailIdlePwm);
+    tp.putInt("tx", cfgTxPowerLevel);
+    tp.putInt("cp", cfgCpuLowPower);
+    tp.end();
+
+    WiFi.setTxPower(getWifiTxPowerEnum(cfgTxPowerLevel));
+    if (!cameraReady && oldCpu != cfgCpuLowPower) {
+      setCpuFrequencyMhz(cfgCpuLowPower ? 80 : 240);
+    }
+    server.sendHeader("Location", "/tune");
+    server.send(302, "text/plain", "");
   });
 
   server.on("/update", HTTP_GET, []() {
@@ -777,8 +897,8 @@ void loop() {
     esp_wifi_set_bandwidth(WIFI_IF_AP, WIFI_BW20);
     WiFi.setSleep(false);
     esp_wifi_set_ps(WIFI_PS_NONE);
-    WiFi.setTxPower(WIFI_POWER_11dBm);
-    Serial.println("Home Wi-Fi not found -> switched to pure AP mode (RB19_FPV @ 11dBm HT20)");
+    WiFi.setTxPower(getWifiTxPowerEnum(cfgTxPowerLevel));
+    Serial.printf("Home Wi-Fi not found -> pure AP mode (RB19_FPV @ HT20)\n");
   }
   if (now - lastBattTime >= 2000) {
     lastBattTime = now;
@@ -793,9 +913,10 @@ void loop() {
       currentThrottle = 0;
       accelSpeed = 0.0f;
     } else if (driveMode == 1) {
-      // 加速度模式（靈敏調校）：加速跟手不拖泥帶水，反拉立即強減速，放開仍平順滑行
+      // 加速度模式：靈敏度由 /tune 即時調整
       if (abs(targetThrottle) >= 4) {
-        float gain = ((targetThrottle > 0 && accelSpeed < 0) || (targetThrottle < 0 && accelSpeed > 0)) ? 6.5f : 4.5f;
+        float baseGain = cfgAccGainX10 / 10.0f;
+        float gain = ((targetThrottle > 0 && accelSpeed < 0) || (targetThrottle < 0 && accelSpeed > 0)) ? (baseGain * 1.45f) : baseGain;
         accelSpeed += (targetThrottle / 100.0f) * gain;
       } else {
         accelSpeed *= 0.93f;
@@ -804,12 +925,12 @@ void loop() {
       accelSpeed = constrain(accelSpeed, (float)(-speedLimit), (float)speedLimit);
       currentThrottle = (int)accelSpeed;
     } else {
-      // 速度模式（低延遲）：推桿快速跟手，保護齒輪又幾乎無遲滯
+      // 速度模式：斜率由 /tune 即時調整
       int clamped = constrain(targetThrottle, -speedLimit, speedLimit);
       if (currentThrottle < clamped) {
-        currentThrottle = min(currentThrottle + 8, clamped);
+        currentThrottle = min(currentThrottle + cfgSpdStep, clamped);
       } else if (currentThrottle > clamped) {
-        currentThrottle = max(currentThrottle - 12, clamped);
+        currentThrottle = max(currentThrottle - (cfgSpdStep + 4), clamped);
       }
       accelSpeed = (float)currentThrottle;
     }
@@ -824,7 +945,7 @@ void loop() {
   } else if (tailMode == 0) {
     tailPwm = 0;
   } else if (tailMode == 1) {
-    tailPwm = 140;
+    tailPwm = cfgTailIdlePwm;
   } else if (tailMode == 2) {
     if (now - lastBlinkTime >= 125) {
       lastBlinkTime = now;
