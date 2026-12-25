@@ -859,9 +859,27 @@
               <div class="touch-fader-fill amber" id="limitFill" style="width:36%;"></div>
               <div class="touch-fader-lbl"><span>馬達出力上限</span><strong id="limitVal">55%</strong></div>
             </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;">
+              <a class="ctrl-pill" href="/tune" style="height:36px;font-size:11px;color:#93c5fd;">⚙ 調校</a>
+              <button class="ctrl-pill" onclick="openPadMap()" style="height:36px;font-size:11px;color:#fbbf24;">🎮 映射</button>
+              <a class="ctrl-pill" href="/update" style="height:36px;font-size:11px;">OTA</a>
+            </div>
           </div>
         </div>
       </section>
+
+      <!-- PS5 搖桿按鍵映射設定視窗（存於瀏覽器 localStorage） -->
+      <div id="padMapModal" style="display:none;position:fixed;inset:0;z-index:99;background:rgba(0,0,0,.78);align-items:center;justify-content:center;padding:18px;">
+        <div style="width:100%;max-width:360px;background:#12141a;border:1px solid rgba(255,255,255,.16);border-radius:18px;padding:18px;display:flex;flex-direction:column;gap:10px;max-height:86vh;overflow-y:auto;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong style="font-size:15px;">🎮 手把按鍵映射</strong>
+            <button class="ctrl-pill" onclick="closePadMap()" style="height:30px;padding:0 12px;font-size:12px;">關閉</button>
+          </div>
+          <div id="padMapStatus" style="font-size:12px;color:#94a3b8;">點選動作後，按下手把上想綁定的按鍵</div>
+          <div id="padMapList" style="display:flex;flex-direction:column;gap:6px;"></div>
+          <button class="ctrl-pill" onclick="resetPadMap()" style="height:38px;font-size:12px;">恢復預設 PS5 配置</button>
+        </div>
+      </div>
 
       <!-- 右槽：整塊面板都是左右轉向熱區 ＋ 單手測試用鎖定鍵 -->
       <section class="control-bay" id="steerBay">
@@ -1617,7 +1635,68 @@
       sendControl();
     }
 
-    // 完整掃描 PS5 DualSense (免等事件、修正藍牙扳機雜訊、全按鈕支援)
+    // 完整掃描 PS5 DualSense（支援自訂按鍵映射並存於 localStorage）
+    const DEFAULT_PAD_MAP = {
+      gas: 7,       // R2 油門
+      brake: 6,     // L2 煞車
+      handbrake: 0, // ✕ 手煞車
+      tail: 1,      // ○ 雨燈
+      gear: 2,      // □ 切換 D/R
+      cruise: 3,    // △ 定速巡航
+      mode: 9,      // Options 速度/加速模式
+      steerAxis: 0  // 左蘑菇頭 X 軸
+    };
+    const PAD_ACTION_LABELS = [
+      ['gas', '油門（R2 / 類比鍵）'],
+      ['brake', '煞車（L2 / 類比鍵）'],
+      ['gear', '切換 D/R 倒車檔'],
+      ['handbrake', '手煞車'],
+      ['cruise', '定速巡航'],
+      ['tail', '切換車尾雨燈'],
+      ['mode', '切換 速度/加速 模式']
+    ];
+    let padMap = Object.assign({}, DEFAULT_PAD_MAP);
+    try {
+      const saved = JSON.parse(localStorage.getItem('rb19_padmap') || 'null');
+      if (saved && typeof saved === 'object') padMap = Object.assign({}, DEFAULT_PAD_MAP, saved);
+    } catch (_) {}
+    let bindingAction = null;
+
+    function renderPadMapList() {
+      const list = document.getElementById('padMapList');
+      if (!list) return;
+      list.innerHTML = PAD_ACTION_LABELS.map(([key, label]) => {
+        const waiting = bindingAction === key;
+        return `<button class="ctrl-pill${waiting ? ' on-red' : ''}" onclick="startPadBind('${key}')" style="height:40px;justify-content:space-between;padding:0 12px;width:100%;">
+          <span>${label}</span><strong style="font-family:var(--font-mono);color:${waiting ? '#fda4af' : '#f59e0b'};">${waiting ? '請按手把...' : 'Btn ' + padMap[key]}</strong>
+        </button>`;
+      }).join('');
+    }
+    function openPadMap() {
+      bindingAction = null;
+      renderPadMapList();
+      document.getElementById('padMapStatus').textContent = getActiveGamepad()
+        ? '已偵測到手把！點選動作後按下想綁定的按鍵'
+        : '尚未偵測到手把（請先連線並隨便按一顆鍵喚醒）';
+      document.getElementById('padMapModal').style.display = 'flex';
+    }
+    function closePadMap() {
+      bindingAction = null;
+      document.getElementById('padMapModal').style.display = 'none';
+    }
+    function startPadBind(key) {
+      bindingAction = key;
+      renderPadMapList();
+      document.getElementById('padMapStatus').textContent = '等待按下手把按鍵...';
+    }
+    function resetPadMap() {
+      padMap = Object.assign({}, DEFAULT_PAD_MAP);
+      bindingAction = null;
+      try { localStorage.removeItem('rb19_padmap'); } catch (_) {}
+      renderPadMapList();
+      document.getElementById('padMapStatus').textContent = '已恢復預設 PS5 配置！';
+    }
+
     const prevBtn = {};
     let wasPadActive = false;
 
@@ -1638,10 +1717,35 @@
           return fired;
         };
 
-        // △ (3): 鎖定/解除定速 | □ (2): 切換速度/加速模式 | ○ (1): 雨燈
-        if (edge(3)) toggleCruise();
-        if (edge(2)) setDriveMode(state.driveMode ? 0 : 1);
-        if (edge(1)) cycleTailMode();
+        // 如果正在綁定按鍵，攔截下一個按下的按鈕
+        if (bindingAction) {
+          for (let i = 0; i < gp.buttons.length; i++) {
+            if (gp.buttons[i] && gp.buttons[i].value > 0.6 && !prevBtn['b_' + i]) {
+              padMap[bindingAction] = i;
+              try { localStorage.setItem('rb19_padmap', JSON.stringify(padMap)); } catch (_) {}
+              document.getElementById('padMapStatus').textContent = `已綁定 Btn ${i}！（自動儲存）`;
+              bindingAction = null;
+              renderPadMapList();
+              triggerHaptic(12, 0.2, 0.4, 45);
+              break;
+            }
+            prevBtn['b_' + i] = !!(gp.buttons[i] && gp.buttons[i].value > 0.6);
+          }
+          requestAnimationFrame(pollGamepad);
+          return;
+        }
+
+        if (edge(padMap.cruise)) toggleCruise();
+        if (edge(padMap.gear)) {
+          state.gear = state.gear === 'D' ? 'R' : 'D';
+          state.throttle = 0;
+          disengageCruise();
+          triggerHaptic([10, 22, 10], 0.25, 0.5, 60);
+          syncKnobsFromState();
+          sendControl(true);
+        }
+        if (edge(padMap.tail)) cycleTailMode();
+        if (edge(padMap.mode)) setDriveMode(state.driveMode ? 0 : 1);
 
         // D-Pad 上/下 (12/13): 調整出力上限 | L1/R1 (4/5): 調整地板燈亮度
         if (edge(12)) updateLimit(Math.min(100, state.speedLimit + 5));
@@ -1649,17 +1753,17 @@
         if (edge(5)) updateFloor(Math.min(100, state.floorBright + 10));
         if (edge(4)) updateFloor(Math.max(0, state.floorBright - 10));
 
-        // 類比 R2 (7) = 油門 | L2 (6) = 線性漸進煞車 | ✕ (0) = 手煞車
-        const gasRaw = gp.buttons[7] ? gp.buttons[7].value : 0;
-        const brkRaw = gp.buttons[6] ? gp.buttons[6].value : 0;
+        // 類比油門（依 D/R 檔前進或倒車） | 類比煞車 | 手煞車
+        const gasRaw = gp.buttons[padMap.gas] ? gp.buttons[padMap.gas].value : 0;
+        const brkRaw = gp.buttons[padMap.brake] ? gp.buttons[padMap.brake].value : 0;
         const gas = gasRaw > 0.06 ? gasRaw : 0;
         const l2Brake = brkRaw > 0.06 ? Math.round(brkRaw * 100) : 0;
-        const xBrake = isPressed(0) ? 85 : 0;
+        const xBrake = isPressed(padMap.handbrake) ? 85 : 0;
         const nextBrake = Math.max(l2Brake, xBrake);
 
         if (nextBrake > 5) disengageCruise();
 
-        const cap = state.gear === 'R' ? Math.round(state.speedLimit * 0.6) : state.speedLimit;
+        const cap = state.speedLimit;
         let nextTh = 0;
         if (nextBrake > 5) {
           nextTh = 0;
@@ -1670,7 +1774,8 @@
         }
 
         // 左蘑菇頭 X 軸或 D-Pad 左右 (14/15) 轉向
-        let nextSt = Math.abs(gp.axes[0] || 0) > 0.12 ? Math.round(gp.axes[0] * 60) : 0;
+        const rawAxis = gp.axes[padMap.steerAxis] || 0;
+        let nextSt = Math.abs(rawAxis) > 0.12 ? Math.round(rawAxis * 60) : 0;
         if (isPressed(14)) nextSt = -60;
         if (isPressed(15)) nextSt = 60;
 
