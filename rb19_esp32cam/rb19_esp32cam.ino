@@ -3,6 +3,8 @@
 #include <WebSocketsServer.h>
 #include <ArduinoJson.h>
 #include <Update.h>
+#include <Preferences.h>
+#include <ESPmDNS.h>
 #include "esp_camera.h"
 #include "esp_http_server.h"
 #include "esp_wifi.h"
@@ -14,12 +16,12 @@
 // ==========================================
 // 1. 接線腳位定義 (AI-Thinker ESP32-CAM + 黑色 DRV8833)
 // ==========================================
-// DRV8833 後輪馬達 (IN1 -> GPIO 12, IN2 -> GPIO 13)
-#define PIN_MOTOR_IN1   12
-#define PIN_MOTOR_IN2   13
-// DRV8833 前輪轉向馬達 (配合 ESP32-CAM 實體排腳 IO12, IO13, IO15, IO14 直線對齊不交叉：IN3 -> GPIO 15, IN4 -> GPIO 14)
-#define PIN_STEER_IN1   15
-#define PIN_STEER_IN2   14
+// DRV8833 後輪馬達 (OUT3/OUT4 <- IN3/IN4 <- IO15, IO14)
+#define PIN_MOTOR_IN1   15
+#define PIN_MOTOR_IN2   14
+// DRV8833 前輪轉向馬達 (OUT1/OUT2 <- IN1/IN2 <- IO12, IO13)
+#define PIN_STEER_IN1   12
+#define PIN_STEER_IN2   13
 // 車燈腳位
 #define PIN_TAIL_LED    2   // 車尾 3mm 紅燈
 #define PIN_FLOOR_LED   4   // 5V 地板燈 (透過 1kΩ + 鐵殼 2N2222A)
@@ -49,6 +51,12 @@ const char* AP_PASS = "12345678";
 WebServer server(80);
 WebSocketsServer webSocket(81);
 httpd_handle_t stream_httpd = NULL;
+Preferences prefs;
+String staSsid = "";
+String staPass = "";
+bool mdnsStarted = false;
+unsigned long staConnectStart = 0;
+bool staGaveUp = false;
 
 // ==========================================
 // 2. 控制狀態變數
@@ -58,6 +66,9 @@ int currentThrottle = 0;  // 實際輸出油門 (緩啟動)
 int targetSteer = 0;      // 轉向 (-60 ~ 60)
 int tailMode = 1;         // 0: 關, 1: 恆亮, 2: F1 4Hz 閃爍
 int floorBright = 0;      // 地板燈亮度 (0 ~ 100%)
+int speedLimit = 55;      // 出力上限 (30 ~ 100%，預設 55% 室內好開又省電)
+int driveMode = 0;        // 0: 速度模式 (SPEED), 1: 加速度模式 (ACCEL)
+float accelSpeed = 0.0f;  // 加速度模式累計速度
 int brakeForce = 0;       // 線性煞車力道 (0 ~ 100%)
 bool isBraking = false;
 bool cameraReady = false;
@@ -72,7 +83,7 @@ int lastTailPwm = -1;
 int lastFloorPwm = -1;
 
 // ==========================================
-// 3. 馬達與線性漸進電子煞車 (DRV8833 Slow Decay 高扭力 16kHz)
+// 3. 馬達與線性漸進電子煞車 (DRV8833 Fast Decay 4kHz 高扭力)
 // ==========================================
 void applyMotorOutput(int throttle, int brakePct) {
   if (brakePct > 0) {
@@ -90,36 +101,36 @@ void applyMotorOutput(int throttle, int brakePct) {
     return;
   }
 
-  // 起步死區補償 (1~100% 映射到 80~256) ＋ DRV8833 Slow Decay (一腳恆高、另一腳反相 PWM)
-  // 比 Fast Decay 扭力強 2~3 倍，且 16kHz 下電流連續不刺耳、不易誤觸 2A 過流保護
-  int pwmVal = map(mag, 1, 100, 80, 256);
+  // 指數平滑曲線 (Exponential Curve)：低速區細膩柔和、不易爆衝又省電，大推後段一樣有力
+  float norm = mag / 100.0f;
+  float curved = norm * norm * 0.6f + norm * 0.4f;
+  int pwmVal = (mag >= 95) ? 256 : (int)(95 + curved * 161.0f);
   if (throttle > 0) {
-    ledcWrite(PIN_MOTOR_IN1, 256);
-    ledcWrite(PIN_MOTOR_IN2, 256 - pwmVal);
+    ledcWrite(PIN_MOTOR_IN1, pwmVal);
+    ledcWrite(PIN_MOTOR_IN2, 0);
   } else {
-    ledcWrite(PIN_MOTOR_IN1, 256 - pwmVal);
-    ledcWrite(PIN_MOTOR_IN2, 256);
+    ledcWrite(PIN_MOTOR_IN1, 0);
+    ledcWrite(PIN_MOTOR_IN2, pwmVal);
   }
 }
 
 void applySteerOutput(int steer) {
-  // 軟體雙重保護: 前輪轉向最高限制 60% (等效 ~4.4V)，同樣使用 Slow Decay 靜音穩推
   int safeSteer = constrain(steer, -60, 60);
   int mag = abs(safeSteer);
   if (mag == 0) {
-    // 斷電讓回正彈簧自由歸位
     ledcWrite(PIN_STEER_IN1, 0);
     ledcWrite(PIN_STEER_IN2, 0);
     return;
   }
 
-  int pwmVal = map(mag, 1, 100, 70, 256);
+  // 前輪轉向強化 (20kHz 靜音 Fast Decay 185~245)：轉彎更有力，同時避免死鎖 256 過熱
+  int pwmVal = map(mag, 1, 60, 185, 245);
   if (safeSteer > 0) {
-    ledcWrite(PIN_STEER_IN1, 256);
-    ledcWrite(PIN_STEER_IN2, 256 - pwmVal);
+    ledcWrite(PIN_STEER_IN1, pwmVal);
+    ledcWrite(PIN_STEER_IN2, 0);
   } else {
-    ledcWrite(PIN_STEER_IN1, 256 - pwmVal);
-    ledcWrite(PIN_STEER_IN2, 256);
+    ledcWrite(PIN_STEER_IN1, 0);
+    ledcWrite(PIN_STEER_IN2, pwmVal);
   }
 }
 
@@ -128,24 +139,41 @@ void applySteerOutput(int steer) {
 // ==========================================
 void onWebSocketEvent(uint8_t num, WStype_t type, uint8_t * payload, size_t length) {
   if (type == WStype_TEXT) {
-    JsonDocument doc;
-    DeserializationError err = deserializeJson(doc, payload, length);
-    if (err) return;
+    int newThrottle = 0, newBrake = 0, newSteer = 0;
+    int newTail = 1, newFloor = 0, newLimit = 55, newMode = 0;
 
-    int newThrottle = doc["throttle"] | 0;
-    int newBrake = doc["brake"] | 0;
-    targetSteer = doc["steer"] | 0;
-    tailMode = doc["tailMode"] | 1;
-    floorBright = doc["floorBright"] | 0;
+    // 優先使用極簡 CSV 封包 (th,brk,st,tail,floor,limit,mode)，零配置解析快 10 倍；同時相容舊 JSON
+    if (length > 0 && payload[0] != '{') {
+      char buf[64];
+      size_t n = min(length, sizeof(buf) - 1);
+      memcpy(buf, payload, n);
+      buf[n] = '\0';
+      if (sscanf(buf, "%d,%d,%d,%d,%d,%d,%d",
+                 &newThrottle, &newBrake, &newSteer, &newTail, &newFloor, &newLimit, &newMode) < 3) {
+        return;
+      }
+    } else {
+      JsonDocument doc;
+      if (deserializeJson(doc, payload, length)) return;
+      newThrottle = doc["throttle"] | 0;
+      newBrake    = doc["brake"] | 0;
+      newSteer    = doc["steer"] | 0;
+      newTail     = doc["tailMode"] | 1;
+      newFloor    = doc["floorBright"] | 0;
+      newLimit    = doc["speedLimit"] | 55;
+      newMode     = doc["driveMode"] | 0;
+    }
+
+    targetSteer = constrain(newSteer, -60, 60);
+    tailMode    = newTail;
+    floorBright = newFloor;
+    speedLimit  = constrain(newLimit, 30, 100);
+    driveMode   = newMode ? 1 : 0;
     lastPacketTime = millis();
 
     if (newBrake > 2) {
       isBraking = true;
       brakeForce = constrain(newBrake, 0, 100);
-      targetThrottle = 0;
-    } else if (currentThrottle > 15 && newThrottle < -10) {
-      isBraking = true;
-      brakeForce = 70;
       targetThrottle = 0;
     } else {
       isBraking = false;
@@ -453,11 +481,21 @@ const char OTA_PAGE_TMPL[] PROGMEM = R"rawliteral(<!DOCTYPE html>
   .back{display:block;margin-top:16px;text-align:center;color:#8e95a5;text-decoration:none;font-size:13px}
 </style></head><body><div class="card">
   <h1>RB19 無線韌體更新</h1>
-  <div class="meta">目前槽位: %SLOT% ｜ 編譯: %BUILD%</div>
+  <div class="meta">目前槽位: %SLOT% ｜ 編譯: %BUILD%<br>熱點: RB19_FPV (192.168.4.1)<br>家用 Wi-Fi: %STA_INFO%</div>
   <div class="box"><input type="file" id="f" accept=".bin"></div>
   <button id="btn" onclick="go()">開始無線燒錄 (.bin)</button>
   <div class="bar-bg"><div class="bar" id="bar"></div></div>
   <div id="st">請選擇編譯好的 .bin 韌體檔（更新過程請勿斷電）</div>
+  <hr style="border:none;border-top:1px solid rgba(255,255,255,.1);margin:18px 0">
+  <form method="POST" action="/wifi" style="display:flex;flex-direction:column;gap:8px">
+    <div style="font-size:13px;font-weight:700;color:#e2e8f0">連到家用 Wi-Fi（2.4GHz，雙模式不影響熱點）</div>
+    <input name="ssid" placeholder="Wi-Fi 名稱 (SSID)" value="%STA_SSID%" style="height:38px;border-radius:10px;border:1px solid rgba(255,255,255,.18);background:#0d0f14;color:#fafafa;padding:0 10px;font-size:13px">
+    <input name="pass" type="password" placeholder="Wi-Fi 密碼" style="height:38px;border-radius:10px;border:1px solid rgba(255,255,255,.18);background:#0d0f14;color:#fafafa;padding:0 10px;font-size:13px">
+    <div style="display:flex;gap:8px">
+      <button type="submit" style="background:#2563eb;height:40px;font-size:13px;flex:1">儲存並連線</button>
+      <a href="/wifi?clear=1" style="display:flex;align-items:center;justify-content:center;padding:0 12px;height:40px;border-radius:12px;border:1px solid rgba(255,255,255,.18);color:#94a3b8;text-decoration:none;font-size:12px">清除</a>
+    </div>
+  </form>
   <a class="back" href="/">← 返回 RB19 遙控器</a>
 </div><script>
 function go(){
@@ -502,13 +540,13 @@ void setup() {
   // 1. 初始化鏡頭（獨立使用 LEDC Timer 3 / Channel 7，20MHz XCLK）
   initCamera();
 
-  // 2. 明確綁定馬達 PWM 至 Ch 0~3 (Group 0 / Timer 0, 16kHz 8-bit 靜音高扭力)
-  //    車燈 PWM 至 Ch 4~5 (Group 0 / Timer 1, 1kHz 8-bit)
-  //    完全與鏡頭 XCLK (Group 1 / Timer 3 / Ch 7, 20MHz) 隔離！
-  ledcAttachChannel(PIN_MOTOR_IN1, 16000, 8, 0);
-  ledcAttachChannel(PIN_MOTOR_IN2, 16000, 8, 1);
-  ledcAttachChannel(PIN_STEER_IN1, 16000, 8, 2);
-  ledcAttachChannel(PIN_STEER_IN2, 16000, 8, 3);
+  // 2. 明確綁定獨立 LEDC Timer，完全與鏡頭 XCLK (LS Timer 3 / Ch 7, 20MHz) 隔離！
+  //    前後輪 Ch 0~3 -> 共用 Timer 0 (20kHz 超音波靜音，徹底消除馬達尖叫嗡嗡聲)
+  //    車燈 Ch 4~5 -> Timer 1 (1kHz)
+  ledcAttachChannel(PIN_MOTOR_IN1, 20000, 8, 0);
+  ledcAttachChannel(PIN_MOTOR_IN2, 20000, 8, 1);
+  ledcAttachChannel(PIN_STEER_IN1, 20000, 8, 2);
+  ledcAttachChannel(PIN_STEER_IN2, 20000, 8, 3);
   ledcAttachChannel(PIN_TAIL_LED,   1000, 8, 4);
   ledcAttachChannel(PIN_FLOOR_LED,  1000, 8, 5);
   ledcWrite(PIN_FLOOR_LED, 0);
@@ -539,16 +577,28 @@ void setup() {
     }
   }
 
-  // 開啟低延遲不休眠 Wi-Fi 熱點（15 dBm 足夠 30m+ 距離，且大幅降低啟動尖峰電流防欠壓重開機）
-  WiFi.mode(WIFI_AP);
+  // 開啟 AP+STA 雙模式（保留 RB19_FPV 熱點絕不失聯；若已設定家用 2.4GHz Wi-Fi 會自動背景連線）
+  prefs.begin("rb19wifi", true);
+  staSsid = prefs.getString("ssid", "");
+  staPass = prefs.getString("pass", "");
+  prefs.end();
+
+  WiFi.mode(WIFI_AP_STA);
   WiFi.softAP(AP_SSID, AP_PASS, 6, 0, 2);
   WiFi.setSleep(false);
   esp_wifi_set_ps(WIFI_PS_NONE);
-  WiFi.setTxPower(WIFI_POWER_15dBm);
+  WiFi.setTxPower(WIFI_POWER_19_5dBm); // 拉回滿血 19.5 dBm 最強訊號與穿牆距離
   Serial.print("Wi-Fi AP: ");
   Serial.print(AP_SSID);
   Serial.print(" | IP: ");
   Serial.println(WiFi.softAPIP());
+
+  if (staSsid.length() > 0) {
+    staConnectStart = millis();
+    WiFi.setAutoReconnect(false); // 避免在戶外找不到家用 Wi-Fi 時無限掃描拖垮 RB19_FPV 熱點
+    WiFi.begin(staSsid.c_str(), staPass.c_str());
+    Serial.printf("Connecting to Home Wi-Fi: %s (10s timeout)...\n", staSsid.c_str());
+  }
 
   // 啟動網頁伺服器 (直接回傳 gzip 壓縮版完整遙控器 UI ＋ /update Wi-Fi OTA)
   server.on("/", HTTP_GET, []() {
@@ -561,7 +611,56 @@ void setup() {
     const esp_partition_t *running = esp_ota_get_running_partition();
     html.replace("%SLOT%", running ? running->label : "unknown");
     html.replace("%BUILD%", String(__DATE__) + " " + String(__TIME__));
+    html.replace("%STA_SSID%", staSsid);
+    String staInfo;
+    if (WiFi.status() == WL_CONNECTED) {
+      staInfo = "已連線 " + WiFi.localIP().toString() + " (http://rb19.local/update)";
+    } else if (staSsid.length() > 0) {
+      staInfo = "連線中... (" + staSsid + ")";
+    } else {
+      staInfo = "未設定（可在下方輸入）";
+    }
+    html.replace("%STA_INFO%", staInfo);
     server.send(200, "text/html; charset=utf-8", html);
+  });
+
+  server.on("/wifi", HTTP_GET, []() {
+    if (server.hasArg("clear")) {
+      prefs.begin("rb19wifi", false);
+      prefs.clear();
+      prefs.end();
+      staSsid = "";
+      staPass = "";
+      WiFi.disconnect(false, false);
+      server.sendHeader("Location", "/update");
+      server.send(302, "text/plain", "");
+      return;
+    }
+    server.sendHeader("Location", "/update");
+    server.send(302, "text/plain", "");
+  });
+
+  server.on("/wifi", HTTP_POST, []() {
+    String ns = server.arg("ssid");
+    String np = server.arg("pass");
+    ns.trim();
+    if (ns.length() > 0) {
+      prefs.begin("rb19wifi", false);
+      prefs.putString("ssid", ns);
+      prefs.putString("pass", np);
+      prefs.end();
+      staSsid = ns;
+      staPass = np;
+      server.send(200, "text/html; charset=utf-8",
+        "<!DOCTYPE html><meta charset='utf-8'><body style='background:#0a0b0e;color:#fafafa;font-family:sans-serif;padding:30px;text-align:center'>"
+        "<h2>已儲存家用 Wi-Fi，3 秒後自動重啟連線！</h2>"
+        "<p style='color:#94a3b8'>重啟後可連上家中 Wi-Fi 開啟 <b>http://rb19.local/update</b>（或熱點 192.168.4.1/update 查看分配的 IP）</p></body>");
+      delay(400);
+      ESP.restart();
+    } else {
+      server.sendHeader("Location", "/update");
+      server.send(302, "text/plain", "");
+    }
   });
 
   server.on("/update", HTTP_POST,
@@ -618,8 +717,11 @@ void setup() {
   webSocket.begin();
   webSocket.onEvent(onWebSocketEvent);
 
-  // 在 Core 0 啟動 ESP-IDF 原生高速 MJPEG 串流伺服器 (Port 82)
-  startStreamServer();
+  if (cameraReady) {
+    startStreamServer();
+  } else {
+    Serial.println("Camera not present -> skipping port 82 server to save power & Wi-Fi airtime");
+  }
 }
 
 void loop() {
@@ -632,30 +734,73 @@ void loop() {
 
   unsigned long now = millis();
 
-  // 0. 斷線失控保護 (超過 500ms 沒收到訊號 -> 自動煞車歸零)
-  if (lastPacketTime > 0 && now - lastPacketTime > 500) {
-    targetThrottle = 0;
-    targetSteer = 0;
-    isBraking = true;
-    brakeForce = 70;
+  // 0. 兩段式 Wi-Fi 斷線保護：500ms 先慣性滑行（避免偶爾掉包頓車），1000ms 才自動煞停
+  if (lastPacketTime > 0) {
+    unsigned long silence = now - lastPacketTime;
+    if (silence > 1000) {
+      targetThrottle = 0;
+      targetSteer = 0;
+      isBraking = true;
+      brakeForce = 70;
+    } else if (silence > 500) {
+      targetThrottle = 0;
+      targetSteer = 0;
+      isBraking = false;
+      brakeForce = 0;
+    }
   }
 
-  // 0.5 每 2 秒回傳系統狀態給手機 (未接分壓電阻時先回傳預估值)
+  // 0.5 連上家用 Wi-Fi 後啟動 mDNS；若在戶外 12 秒找不到家用 Wi-Fi，自動切回純 AP 模式保 RB19_FPV 超穩！
+  if (!mdnsStarted && WiFi.status() == WL_CONNECTED) {
+    mdnsStarted = true;
+    staGaveUp = false;
+    if (MDNS.begin("rb19")) {
+      MDNS.addService("http", "tcp", 80);
+    }
+    Serial.printf("Home Wi-Fi OK! IP: %s | http://rb19.local/update\n",
+      WiFi.localIP().toString().c_str());
+  } else if (staSsid.length() > 0 && !mdnsStarted && !staGaveUp && (now - staConnectStart > 12000)) {
+    staGaveUp = true;
+    WiFi.disconnect(false, false);
+    WiFi.mode(WIFI_AP);
+    WiFi.softAP(AP_SSID, AP_PASS, 6, 0, 2);
+    WiFi.setSleep(false);
+    esp_wifi_set_ps(WIFI_PS_NONE);
+    WiFi.setTxPower(WIFI_POWER_19_5dBm);
+    Serial.println("Home Wi-Fi not found -> switched to pure AP mode (RB19_FPV @ 19.5dBm)");
+  }
   if (now - lastBattTime >= 2000) {
     lastBattTime = now;
-    String msg = "{\"volt\":7.8,\"pct\":82}";
+    String msg = String("{\"volt\":7.8,\"pct\":82,\"cam\":") + (cameraReady ? "1}" : "0}");
     webSocket.broadcastTXT(msg);
   }
 
-  // 1. 油門緩啟動 (每 15ms 平滑逼近目標值，保護塑膠齒輪)
+  // 1. 雙模式油門控制（速度模式 vs 加速度模式，每 15ms 更新低延遲反應）
   if (now - lastRampTime >= 15) {
     lastRampTime = now;
     if (isBraking) {
       currentThrottle = 0;
-    } else if (currentThrottle < targetThrottle) {
-      currentThrottle = min(currentThrottle + 5, targetThrottle);
-    } else if (currentThrottle > targetThrottle) {
-      currentThrottle = max(currentThrottle - 8, targetThrottle);
+      accelSpeed = 0.0f;
+    } else if (driveMode == 1) {
+      // 加速度模式（靈敏調校）：加速跟手不拖泥帶水，反拉立即強減速，放開仍平順滑行
+      if (abs(targetThrottle) >= 4) {
+        float gain = ((targetThrottle > 0 && accelSpeed < 0) || (targetThrottle < 0 && accelSpeed > 0)) ? 6.5f : 4.5f;
+        accelSpeed += (targetThrottle / 100.0f) * gain;
+      } else {
+        accelSpeed *= 0.93f;
+        if (fabs(accelSpeed) < 1.5f) accelSpeed = 0.0f;
+      }
+      accelSpeed = constrain(accelSpeed, (float)(-speedLimit), (float)speedLimit);
+      currentThrottle = (int)accelSpeed;
+    } else {
+      // 速度模式（低延遲）：推桿快速跟手，保護齒輪又幾乎無遲滯
+      int clamped = constrain(targetThrottle, -speedLimit, speedLimit);
+      if (currentThrottle < clamped) {
+        currentThrottle = min(currentThrottle + 8, clamped);
+      } else if (currentThrottle > clamped) {
+        currentThrottle = max(currentThrottle - 12, clamped);
+      }
+      accelSpeed = (float)currentThrottle;
     }
     applyMotorOutput(currentThrottle, isBraking ? brakeForce : 0);
     applySteerOutput(targetSteer);

@@ -529,11 +529,11 @@
       font-size: 13px;
     }
 
-    /* 右槽底部：獨立 D/R 排檔 ＋ 漸進煞車 */
+    /* 左槽底部：全寬漸進煞車 */
     .right-actions {
       width: 100%;
       display: grid;
-      grid-template-columns: 62px 1fr;
+      grid-template-columns: 1fr;
       gap: 8px;
       flex-shrink: 0;
     }
@@ -602,9 +602,9 @@
 
     .lock-notch {
       position: absolute;
-      right: calc(100% + 12px);
-      bottom: 40px;
-      transform: translateY(50%) translateX(6px);
+      left: calc(100% + 12px);
+      top: 50%;
+      transform: translateY(-50%) translateX(-6px);
       width: 44px; height: 44px;
       border-radius: 50%;
       background: var(--surface);
@@ -614,12 +614,12 @@
       opacity: 0;
       transition: opacity 0.14s, transform 0.14s, background 0.14s, border-color 0.14s, color 0.14s;
     }
-    .lock-notch.visible { opacity: 1; transform: translateY(50%) translateX(0); }
+    .lock-notch.visible { opacity: 1; transform: translateY(-50%) translateX(0); }
     .lock-notch.armed {
       background: rgba(245, 158, 11, 0.24);
       border: 1.5px solid var(--amber);
       color: var(--amber);
-      transform: translateY(50%) scale(1.12);
+      transform: translateY(-50%) scale(1.12);
     }
 
     .throttle-track {
@@ -659,13 +659,14 @@
       position: absolute;
       left: 50%; width: 4px; border-radius: 2px;
       transform: translateX(-50%);
-      height: 0; bottom: 14px;
+      height: 0; bottom: 50%;
     }
 
-    /* 全行程油門圓鈕：預設停在最底部 (0%)，往上推到頂 (100%) 行程加倍！ */
+    /* 置中雙向油門圓鈕：預設停在正中間 (0%)，往上推前進 (+)、往下拉倒車 (-)！ */
     .throttle-knob {
       position: absolute;
-      bottom: 8px;
+      top: 50%;
+      margin-top: -34px;
       width: 68px; height: 68px;
       border-radius: 50%;
       transform: translateY(0);
@@ -717,7 +718,7 @@
       .stage:not(.gyro-cw):not(.gyro-ccw) .steer-track { height: 74px; }
       .stage:not(.gyro-cw):not(.gyro-ccw) .steer-knob { width: 58px; height: 58px; }
       .stage:not(.gyro-cw):not(.gyro-ccw) .throttle-track { width: 76px; }
-      .stage:not(.gyro-cw):not(.gyro-ccw) .throttle-knob { width: 58px; height: 58px; }
+      .stage:not(.gyro-cw):not(.gyro-ccw) .throttle-knob { width: 58px; height: 58px; margin-top: -29px; }
     }
 
     /* 橫向矮螢幕手機 / 陀螺儀強制橫屏 */
@@ -736,7 +737,7 @@
       .steer-knob { width: 54px; height: 54px; }
       .throttle-gate { min-height: 130px; }
       .throttle-track { width: 72px; }
-      .throttle-knob { width: 54px; height: 54px; }
+      .throttle-knob { width: 54px; height: 54px; margin-top: -27px; }
     }
 
     .stage.gyro-cw, .stage.gyro-ccw { padding: 6px 14px 20px; gap: 6px; }
@@ -753,7 +754,7 @@
     .stage.gyro-cw .steer-knob, .stage.gyro-ccw .steer-knob { width: 54px; height: 54px; }
     .stage.gyro-cw .throttle-gate, .stage.gyro-ccw .throttle-gate { min-height: 130px; }
     .stage.gyro-cw .throttle-track, .stage.gyro-ccw .throttle-track { width: 72px; }
-    .stage.gyro-cw .throttle-knob, .stage.gyro-ccw .throttle-knob { width: 54px; height: 54px; }
+    .stage.gyro-cw .throttle-knob, .stage.gyro-ccw .throttle-knob { width: 54px; height: 54px; margin-top: -27px; }
   </style>
 </head>
 <body>
@@ -776,24 +777,32 @@
       </div>
     </header>
 
-    <!-- 2. 主遙控器機身 -->
+    <!-- 2. 主遙控器機身 (左油門置中雙向 ＋ 中央POV ＋ 右轉向) -->
     <main class="transmitter">
-      <!-- 左槽：整塊面板都是左右轉向熱區 -->
-      <section class="control-bay" id="steerBay">
+      <!-- 左槽：置中雙向油門（中間 0%，往上前進 / 往下倒車，往右橫拉鎖定定速！） -->
+      <section class="control-bay" id="throttleBay">
         <div class="bay-header">
-          <span>STEERING</span>
-          <strong id="steerReadout">0°</strong>
+          <span id="thLabel">THROTTLE</span>
+          <strong id="throttleReadout">0%</strong>
         </div>
 
-        <div class="steer-center">
-          <div class="steer-track" id="steerSlider">
-            <div class="steer-ticks"><i></i><i></i><i class="mid"></i><i></i><i></i></div>
-            <div class="steer-fill" id="steerFill"></div>
-            <div class="steer-knob" id="steerKnob"></div>
+        <div class="pedal-stage">
+          <div class="throttle-gate">
+            <div class="lock-notch" id="lockNotch">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            </div>
+            <div class="throttle-track" id="throttleSlider">
+              <div class="throttle-ticks"><i></i><i></i><i class="mid"></i><i></i><i></i></div>
+              <div class="limit-line" id="limitMarker"></div>
+              <div class="throttle-fill" id="throttleFill"></div>
+              <div class="throttle-knob" id="throttleKnob"></div>
+            </div>
           </div>
         </div>
 
-        <div class="bay-hint">任意處左右滑動轉向</div>
+        <div class="right-actions">
+          <button class="brake-btn" id="btnBrake">BRAKE</button>
+        </div>
       </section>
 
       <!-- 中央：精巧真實 3D 賽道車載 POV ＋ 遙測 ＋ 高位置好按按鈕 -->
@@ -838,42 +847,41 @@
               <button class="cam-opt" id="camHd" onclick="setCamMode('hd')">高清</button>
               <button class="cam-opt" id="camFlip" onclick="toggleCamFlip()">180°</button>
             </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+              <button class="cam-opt active" id="modeSpeed" onclick="setDriveMode(0)">速度模式</button>
+              <button class="cam-opt" id="modeAccel" onclick="setDriveMode(1)">加速模式</button>
+            </div>
             <div class="touch-fader" id="floorFader">
               <div class="touch-fader-fill" id="floorFill" style="width:0%;"></div>
               <div class="touch-fader-lbl"><span>地板燈亮度</span><strong id="floorVal">0%</strong></div>
             </div>
             <div class="touch-fader" id="limitFader">
-              <div class="touch-fader-fill amber" id="limitFill" style="width:64%;"></div>
-              <div class="touch-fader-lbl"><span>馬達出力上限</span><strong id="limitVal">75%</strong></div>
+              <div class="touch-fader-fill amber" id="limitFill" style="width:36%;"></div>
+              <div class="touch-fader-lbl"><span>馬達出力上限</span><strong id="limitVal">55%</strong></div>
             </div>
           </div>
         </div>
       </section>
 
-      <!-- 右槽：100% 全行程油門（從底往上推，往左卡入定速）＋ D/R 排檔 ＋ 漸進煞車 -->
-      <section class="control-bay" id="throttleBay">
+      <!-- 右槽：整塊面板都是左右轉向熱區 ＋ 單手測試用鎖定鍵 -->
+      <section class="control-bay" id="steerBay">
         <div class="bay-header">
-          <span id="thLabel">DRIVE</span>
-          <strong id="throttleReadout">0%</strong>
+          <span>STEERING</span>
+          <strong id="steerReadout">0°</strong>
         </div>
 
-        <div class="pedal-stage">
-          <div class="throttle-gate">
-            <div class="lock-notch" id="lockNotch">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-            </div>
-            <div class="throttle-track" id="throttleSlider">
-              <div class="throttle-ticks"><i></i><i></i><i class="mid"></i><i></i><i></i></div>
-              <div class="limit-line" id="limitMarker"></div>
-              <div class="throttle-fill" id="throttleFill"></div>
-              <div class="throttle-knob" id="throttleKnob"></div>
-            </div>
+        <div class="steer-center">
+          <div class="steer-track" id="steerSlider">
+            <div class="steer-ticks"><i></i><i></i><i class="mid"></i><i></i><i></i></div>
+            <div class="steer-fill" id="steerFill"></div>
+            <div class="steer-knob" id="steerKnob"></div>
           </div>
         </div>
 
-        <div class="right-actions">
-          <button class="gear-toggle" id="btnGear" onclick="toggleGear(event)">D</button>
-          <button class="brake-btn" id="btnBrake">BRAKE</button>
+        <div style="width:100%;display:grid;grid-template-columns:1fr auto 1fr;gap:6px;flex-shrink:0;" id="steerLockRow">
+          <button class="ctrl-pill" id="btnLockL" onclick="setSteerLock(-60, event)" style="height:40px;font-size:12px;">◄ 鎖左</button>
+          <button class="ctrl-pill" id="btnLockC" onclick="setSteerLock(0, event)" style="height:40px;font-size:12px;padding:0 14px;">回中</button>
+          <button class="ctrl-pill" id="btnLockR" onclick="setSteerLock(60, event)" style="height:40px;font-size:12px;">鎖右 ►</button>
         </div>
       </section>
     </main>
@@ -890,7 +898,8 @@
       steer: 0,          // -60 ~ 60
       tailMode: 1,       // 0: 關, 1: 恆亮, 2: F1 4Hz
       floorBright: 0,    // 0 ~ 100 (預設關閉，避免開機亮閃光燈)
-      speedLimit: 75,    // 30 ~ 100
+      speedLimit: 55,    // 30 ~ 100 (預設 55% 室內好開又省電)
+      driveMode: 0,      // 0: 速度模式, 1: 加速度模式
       cruise: false,
       cruiseThrottle: 40
     };
@@ -1011,70 +1020,109 @@
       const mag = Math.abs(th);
       const st = state.steer;
 
-      document.getElementById('thLabel').textContent = state.gear === 'R' ? 'REVERSE' : 'DRIVE';
+      document.getElementById('thLabel').textContent = state.driveMode === 1 ? 'ACCEL' : (th < -2 ? 'REVERSE' : (th > 2 ? 'DRIVE' : 'THROTTLE'));
       document.getElementById('throttleReadout').textContent = isBrk
         ? `BRK ${state.brake}%`
-        : (state.cruise ? `LOCK ${mag}%` : `${state.gear === 'R' && mag > 0 ? '-' : ''}${mag}%`);
+        : (state.cruise ? `LOCK ${th}%` : `${th}%`);
       document.getElementById('steerReadout').textContent = st === 0 ? '0°' : (st < 0 ? `L ${Math.abs(st)}` : `R ${st}`);
 
-      gearBtn.textContent = state.gear;
-      gearBtn.classList.toggle('rev', state.gear === 'R');
+      if (gearBtn) {
+        gearBtn.textContent = state.gear;
+        gearBtn.classList.toggle('rev', state.gear === 'R');
+      }
       thWrap.classList.toggle('locked', state.cruise);
-      thWrap.classList.toggle('rev-mode', state.gear === 'R');
+      thWrap.classList.toggle('rev-mode', th < -2);
       thKnob.classList.toggle('locked', state.cruise);
       brakeBtn.classList.toggle('pressed', isBrk);
 
       const gear = document.getElementById('gearBadge');
       if (isBrk) { gear.textContent = 'B'; gear.classList.add('braking'); }
-      else if (state.gear === 'R') { gear.textContent = 'R'; gear.classList.add('braking'); }
-      else if (mag > 4) { gear.textContent = Math.min(8, Math.max(1, Math.ceil(mag / 13))); gear.classList.remove('braking'); }
-      else { gear.textContent = 'D'; gear.classList.remove('braking'); }
+      else if (th < -4) { gear.textContent = 'R'; gear.classList.add('braking'); }
+      else if (th > 4) { gear.textContent = Math.min(8, Math.max(1, Math.ceil(th / 13))); gear.classList.remove('braking'); }
+      else { gear.textContent = 'N'; gear.classList.remove('braking'); }
 
       const rpmBar = document.getElementById('rpmBar');
       rpmBar.style.width = `${isBrk ? state.brake : mag}%`;
-      rpmBar.style.background = (isBrk || state.gear === 'R') ? 'var(--accent)' : '#fafafa';
+      rpmBar.style.background = (isBrk || th < -2) ? 'var(--accent)' : '#fafafa';
 
       const steerFill = document.getElementById('steerFill');
       const steerPct = (Math.abs(st) / 60) * 44;
       steerFill.style.width = `${steerPct}%`;
       steerFill.style.left = st >= 0 ? '50%' : `${50 - steerPct}%`;
 
-      const thFill = document.getElementById('throttleFill');
-      thFill.style.height = `${(mag / 100) * 84}%`;
-      thFill.style.background = state.gear === 'R' ? 'var(--amber)' : '#fafafa';
+      const bL = document.getElementById('btnLockL');
+      const bR = document.getElementById('btnLockR');
+      if (bL) bL.classList.toggle('on-red', steerLock < 0);
+      if (bR) bR.classList.toggle('on-red', steerLock > 0);
 
-      document.getElementById('limitMarker').style.bottom = `${10 + (state.speedLimit / 100) * 80}%`;
+      const thFill = document.getElementById('throttleFill');
+      const thPct = (mag / 100) * 42;
+      thFill.style.height = `${thPct}%`;
+      if (th >= 0) {
+        thFill.style.top = 'auto';
+        thFill.style.bottom = '50%';
+        thFill.style.background = '#fafafa';
+      } else {
+        thFill.style.bottom = 'auto';
+        thFill.style.top = '50%';
+        thFill.style.background = 'var(--amber)';
+      }
+
+      document.getElementById('limitMarker').style.bottom = `${50 + (state.speedLimit / 100) * 40}%`;
     }
 
     function syncKnobsFromState() {
       const sMax = Math.max(10, (steerWrap.clientWidth - steerKnob.offsetWidth) / 2 - 8);
       steerKnob.style.transform = `translateX(calc(-50% + ${(state.steer / 60) * sMax}px))`;
 
-      const tMax = Math.max(20, thWrap.clientHeight - thKnob.offsetHeight - 16);
-      const ratio = Math.min(1, Math.abs(state.throttle) / 100);
-      thKnob.style.transform = `translateY(${-ratio * tMax}px)`;
+      const halfMax = Math.max(20, (thWrap.clientHeight - thKnob.offsetHeight - 16) / 2);
+      const ratio = Math.max(-1, Math.min(1, state.throttle / 100));
+      thKnob.style.transform = `translateY(${-ratio * halfMax}px)`;
     }
 
     // ==========================================
-    // 4. WebSocket 接口與 200ms 心跳
+    // 4. WebSocket 接口（30ms 節流防塞爆 ESP32 佇列，放手/煞車/轉向歸零立即送出！）
     // ==========================================
     let ws = null;
-    function sendControl() {
-      updateVisuals();
+    let lastWsSend = 0;
+    let pendingWsTimer = null;
+    function _flushControl() {
+      lastWsSend = performance.now();
       if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({
-          throttle: state.brake > 2 ? 0 : state.throttle,
-          brake: state.brake,
-          steer: state.steer,
-          tailMode: state.tailMode,
-          floorBright: state.floorBright,
-          speedLimit: state.speedLimit
-        }));
+        const th = state.brake > 2 ? 0 : state.throttle;
+        // 極簡 CSV 封包 (比 JSON 小 5 倍，ESP32 零配置極速解析)
+        ws.send(`${th},${state.brake},${state.steer},${state.tailMode},${state.floorBright},${state.speedLimit},${state.driveMode}`);
       }
+    }
+    function sendControl(force = false) {
+      updateVisuals();
+      const now = performance.now();
+      const urgent = force || (state.throttle === 0 && state.steer === 0) || state.brake > 2;
+      if (urgent || now - lastWsSend >= 30) {
+        if (pendingWsTimer) { clearTimeout(pendingWsTimer); pendingWsTimer = null; }
+        _flushControl();
+      } else if (!pendingWsTimer) {
+        pendingWsTimer = setTimeout(() => {
+          pendingWsTimer = null;
+          _flushControl();
+        }, 30 - (now - lastWsSend));
+      }
+    }
+
+    function setDriveMode(m) {
+      state.driveMode = m ? 1 : 0;
+      document.getElementById('modeSpeed').classList.toggle('active', state.driveMode === 0);
+      document.getElementById('modeAccel').classList.toggle('active', state.driveMode === 1);
+      disengageCruise();
+      state.throttle = 0;
+      triggerHaptic(10, 0, 0.25, 35);
+      syncKnobsFromState();
+      sendControl();
     }
 
     let camLoopStarted = false;
     let liveCamActive = false;
+    let camDisabled = false;
     let camMode = 'bal';
     let camFlipped = false;
 
@@ -1113,8 +1161,14 @@
       let fpsStart = performance.now();
       let smoothMs = 0;
 
+      let failCount = 0;
+
       (async function pullLoop() {
         while (true) {
+          if (camDisabled) {
+            await new Promise((r) => setTimeout(r, 1000));
+            continue;
+          }
           if (document.hidden) {
             await new Promise((r) => setTimeout(r, 250));
             continue;
@@ -1157,6 +1211,7 @@
               canvas.style.display = 'block';
               pov.style.display = 'none';
             }
+            failCount = 0;
             const dt = performance.now() - t0;
             smoothMs = smoothMs ? (smoothMs * 0.8 + dt * 0.2) : dt;
             frames++;
@@ -1169,7 +1224,13 @@
             }
           } catch (_) {
             clearTimeout(timer);
-            await new Promise((r) => setTimeout(r, 180));
+            failCount++;
+            // 連續失敗 3 次（例如未插鏡頭）就暫停狂打 /jpg，省電又消除 Wi-Fi 干擾
+            if (failCount >= 3) {
+              camDisabled = true;
+              tag.textContent = 'NO CAM · 3D POV';
+            }
+            await new Promise((r) => setTimeout(r, 300));
           }
         }
       })();
@@ -1207,6 +1268,12 @@
       ws.onmessage = (e) => {
         try {
           const d = JSON.parse(e.data);
+          if (d.cam !== undefined) {
+            camDisabled = (d.cam === 0);
+            if (camDisabled && !liveCamActive) {
+              document.getElementById('povTag').textContent = 'NO CAM · 3D POV';
+            }
+          }
           if (d.volt !== undefined) {
             document.getElementById('battText').textContent = `${d.volt}V`;
             document.getElementById('battPct').textContent = `${d.pct}%`;
@@ -1390,13 +1457,25 @@
       return { x: e.clientX, y: e.clientY };
     }
 
-    // 左槽任意位置觸控轉向
+    // 右槽任意位置觸控轉向 ＋ 釘住鎖左／鎖右測試
     let steerPid = null;
     let steerStartX = 0;
     let lastSteerDetent = 0;
+    let steerLock = 0; // -60: 鎖左, 0: 自由, +60: 鎖右
+    const steerLockRow = document.getElementById('steerLockRow');
+
+    function setSteerLock(val, e) {
+      if (e) e.stopPropagation();
+      steerLock = (steerLock === val && val !== 0) ? 0 : val;
+      state.steer = steerLock;
+      triggerHaptic(10, 0.15, 0.35, 45);
+      syncKnobsFromState();
+      sendControl();
+    }
 
     steerBay.addEventListener('pointerdown', (e) => {
-      if (e.target === brakeBtn || brakeBtn.contains(e.target)) return;
+      if (e.target === brakeBtn || brakeBtn.contains(e.target) || (steerLockRow && steerLockRow.contains(e.target))) return;
+      steerLock = 0;
       steerPid = e.pointerId;
       steerBay.setPointerCapture(e.pointerId);
       steerBay.classList.add('touching');
@@ -1425,22 +1504,22 @@
       if (steerPid !== e.pointerId) return;
       steerPid = null;
       steerBay.classList.remove('touching');
-      state.steer = 0;
+      state.steer = steerLock;
       lastSteerDetent = 0;
-      steerKnob.style.transform = 'translateX(-50%)';
+      syncKnobsFromState();
       sendControl();
     };
     steerBay.addEventListener('pointerup', endSteer);
     steerBay.addEventListener('pointercancel', endSteer);
 
-    // 右槽全行程單向油門（0% 在最底 -> 往上推到頂 100%，往左橫拉進卡榫即定速！）
+    // 左槽置中雙向油門（中間 0%，往上推前進 + / 往下拉倒車 -，往右橫拉進卡榫即釘死定速！）
     let thPid = null;
     let thStartX = 0, thStartY = 0;
     let lockArmed = false;
     let lastThTick = 0;
 
     thBay.addEventListener('pointerdown', (e) => {
-      if (e.target === brakeBtn || brakeBtn.contains(e.target) || e.target === gearBtn || gearBtn.contains(e.target)) return;
+      if (e.target === brakeBtn || brakeBtn.contains(e.target)) return;
       if (state.cruise) disengageCruise();
       thPid = e.pointerId;
       thBay.setPointerCapture(e.pointerId);
@@ -1454,26 +1533,25 @@
     thBay.addEventListener('pointermove', (e) => {
       if (thPid !== e.pointerId) return;
       const p = getVisualXY(e);
-      const maxTravel = Math.max(80, thWrap.clientHeight - thKnob.offsetHeight - 16);
-      const pullUp = Math.max(0, Math.min(maxTravel, thStartY - p.y));
+      const halfTravel = Math.max(40, (thWrap.clientHeight - thKnob.offsetHeight - 16) / 2);
+      const deltaY = Math.max(-halfTravel, Math.min(halfTravel, thStartY - p.y)); // + 往上前進, - 往下倒車
       const dx = p.x - thStartX;
 
-      const ratio = pullUp / maxTravel;
-      const maxCap = state.gear === 'R' ? Math.round(state.speedLimit * 0.6) : state.speedLimit;
-      const mag = Math.round(ratio * maxCap);
-      const signedVal = state.gear === 'R' ? -mag : mag;
+      const ratio = deltaY / halfTravel;
+      const signedVal = Math.round(ratio * state.speedLimit);
+      const mag = Math.abs(signedVal);
 
-      const tick = Math.round(mag / 25);
+      const tick = Math.round(signedVal / 25);
       if (tick !== lastThTick) {
         triggerHaptic(7, 0.05, 0.22, 25);
         lastThTick = tick;
       }
 
-      // 只有 D 檔前進超過 10% 時可往左橫拉進定速卡榫
-      if (state.gear === 'D' && mag > 10) {
-        lockNotch.style.bottom = `${8 + thKnob.offsetHeight / 2 + pullUp}px`;
+      // 往前或往後超過 10% 時，往右（朝螢幕中間）橫拉即可釘死定速！
+      if (mag > 10) {
+        lockNotch.style.top = `calc(50% - ${deltaY}px)`;
         lockNotch.classList.add('visible');
-        const nextArmed = dx < -46;
+        const nextArmed = dx > 42;
         if (nextArmed !== lockArmed) {
           lockArmed = nextArmed;
           lockNotch.classList.toggle('armed', lockArmed);
@@ -1486,7 +1564,7 @@
 
       state.brake = 0;
       state.throttle = signedVal;
-      thKnob.style.transform = `translate(${lockArmed ? -10 : 0}px, ${-pullUp}px)`;
+      thKnob.style.transform = `translate(${lockArmed ? 10 : 0}px, ${-deltaY}px)`;
       sendControl();
     });
 
@@ -1496,7 +1574,7 @@
       thBay.classList.remove('touching');
       lockNotch.classList.remove('visible', 'armed');
 
-      if (lockArmed && state.gear === 'D' && state.throttle > 10) {
+      if (lockArmed && Math.abs(state.throttle) > 10) {
         state.cruise = true;
         state.cruiseThrottle = state.throttle;
         triggerHaptic([14, 30, 20], 0.35, 0.65, 85);
@@ -1526,14 +1604,14 @@
 
     function applyKeys() {
       const fwd = keys['KeyW'] || keys['ArrowUp'];
-      const brkKey = keys['KeyS'] || keys['ArrowDown'] || keys['Space'];
+      const rev = keys['KeyS'] || keys['ArrowDown'];
+      const brkKey = keys['Space'];
       const left = keys['KeyA'] || keys['ArrowLeft'];
       const right = keys['KeyD'] || keys['ArrowRight'];
 
       if (brkKey) disengageCruise();
       state.brake = brkKey ? 65 : 0;
-      const cap = state.gear === 'R' ? Math.round(state.speedLimit * 0.6) : state.speedLimit;
-      state.throttle = brkKey ? 0 : (fwd ? (state.gear === 'R' ? -cap : cap) : (state.cruise ? state.cruiseThrottle : 0));
+      state.throttle = brkKey ? 0 : (fwd ? state.speedLimit : (rev ? -state.speedLimit : (state.cruise ? state.cruiseThrottle : 0)));
       state.steer = left ? -60 : (right ? 60 : 0);
       syncKnobsFromState();
       sendControl();
@@ -1560,9 +1638,9 @@
           return fired;
         };
 
-        // △ (3): 鎖定/解除定速 | □ (2): 切換 D/R | ○ (1): 雨燈
+        // △ (3): 鎖定/解除定速 | □ (2): 切換速度/加速模式 | ○ (1): 雨燈
         if (edge(3)) toggleCruise();
-        if (edge(2)) toggleGear();
+        if (edge(2)) setDriveMode(state.driveMode ? 0 : 1);
         if (edge(1)) cycleTailMode();
 
         // D-Pad 上/下 (12/13): 調整出力上限 | L1/R1 (4/5): 調整地板燈亮度
