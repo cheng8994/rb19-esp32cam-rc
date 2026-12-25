@@ -538,7 +538,15 @@ void setup() {
   }
 
   // 1. 初始化鏡頭（獨立使用 LEDC Timer 3 / Channel 7，20MHz XCLK）
+  btStop(); // 徹底關閉藍牙射頻省電
   initCamera();
+  if (!cameraReady) {
+    // 沒插鏡頭時：暫停 20MHz XCLK 時脈消除雜訊並降頻至 80MHz（Wi-Fi 運作最低頻率，大幅省電降溫！）
+    ledc_timer_pause(LEDC_LOW_SPEED_MODE, LEDC_TIMER_3);
+    pinMode(XCLK_GPIO_NUM, INPUT);
+    setCpuFrequencyMhz(80);
+    Serial.println("Low-power mode -> CPU: 80MHz | XCLK: OFF | BT: OFF");
+  }
 
   // 2. 明確綁定獨立 LEDC Timer，完全與鏡頭 XCLK (LS Timer 3 / Ch 7, 20MHz) 隔離！
   //    前後輪 Ch 0~3 -> 共用 Timer 0 (20kHz 超音波靜音，徹底消除馬達尖叫嗡嗡聲)
@@ -585,9 +593,11 @@ void setup() {
 
   WiFi.mode(WIFI_AP_STA);
   WiFi.softAP(AP_SSID, AP_PASS, 6, 0, 2);
+  esp_wifi_set_bandwidth(WIFI_IF_AP, WIFI_BW20);
+  esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW20);
   WiFi.setSleep(false);
   esp_wifi_set_ps(WIFI_PS_NONE);
-  WiFi.setTxPower(WIFI_POWER_19_5dBm); // 拉回滿血 19.5 dBm 最強訊號與穿牆距離
+  WiFi.setTxPower(WIFI_POWER_11dBm); // 已外接天線：11 dBm 訊號仍強且大幅省電降溫
   Serial.print("Wi-Fi AP: ");
   Serial.print(AP_SSID);
   Serial.print(" | IP: ");
@@ -764,14 +774,15 @@ void loop() {
     WiFi.disconnect(false, false);
     WiFi.mode(WIFI_AP);
     WiFi.softAP(AP_SSID, AP_PASS, 6, 0, 2);
+    esp_wifi_set_bandwidth(WIFI_IF_AP, WIFI_BW20);
     WiFi.setSleep(false);
     esp_wifi_set_ps(WIFI_PS_NONE);
-    WiFi.setTxPower(WIFI_POWER_19_5dBm);
-    Serial.println("Home Wi-Fi not found -> switched to pure AP mode (RB19_FPV @ 19.5dBm)");
+    WiFi.setTxPower(WIFI_POWER_11dBm);
+    Serial.println("Home Wi-Fi not found -> switched to pure AP mode (RB19_FPV @ 11dBm HT20)");
   }
   if (now - lastBattTime >= 2000) {
     lastBattTime = now;
-    String msg = String("{\"volt\":7.8,\"pct\":82,\"cam\":") + (cameraReady ? "1}" : "0}");
+    const char *msg = cameraReady ? "{\"volt\":7.8,\"pct\":82,\"cam\":1}" : "{\"volt\":7.8,\"pct\":82,\"cam\":0}";
     webSocket.broadcastTXT(msg);
   }
 
